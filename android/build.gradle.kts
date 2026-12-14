@@ -1,5 +1,9 @@
 allprojects {
     repositories {
+        // Зеркало Maven Central (см. settings.gradle.kts) — обходит 429.
+        maven {
+            url = uri("https://maven-central.storage-download.googleapis.com/maven2/")
+        }
         google()
         mavenCentral()
     }

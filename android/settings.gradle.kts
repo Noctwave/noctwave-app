@@ -11,6 +11,11 @@ pluginManagement {
     includeBuild("$flutterSdkPath/packages/flutter_tools/gradle")
 
     repositories {
+        // Зеркало Maven Central от Google: у repo.maven.apache.org бывает
+        // 429 Too Many Requests на общих раннерах, зеркало живёт отдельно.
+        maven {
+            url = uri("https://maven-central.storage-download.googleapis.com/maven2/")
+        }
         google()
         mavenCentral()
         gradlePluginPortal()
