@@ -3,8 +3,10 @@ import 'dart:async';
 import 'package:material_ui/material_ui.dart';
 
 import '../../core/ble/ble_advertiser.dart';
+import '../../core/ble/rf_payload_encoder.dart';
 import '../../core/ble/tx_log.dart';
 import '../../core/data/builtin_devices.dart';
+import '../../core/data/known_devices.dart';
 import '../../core/models/device_profile.dart';
 import '../../core/storage/local_store.dart';
 import '../../core/theme/noctwave_theme.dart';
@@ -105,7 +107,32 @@ class _CommandHunterState extends State<CommandHunter> {
     );
   }
 
+  /// Режим «перебор сырых байтов»: генерирует эфирные команды из байтов
+  /// 0x00..0xFF через RfPayloadEncoder. Нужен, когда неизвестна таблица
+  /// конкретной модели — перебираем байты, пока мотор не отреагирует.
+  bool _rawByteMode = false;
+  int _rawByte = 0x00;
+
+  /// Эфирная команда для текущего сырого байта (8-байтовый префикс
+  /// устройства в эфире уже посчитан, поэтому пересчитываем payload
+  /// из сырого префикса wbMSE).
+  String get _rawCommandHex {
+    final bytes = RfPayloadEncoder.encodeCommand(
+      KnownDevices.rawWbMse,
+      _rawByte,
+    );
+    return bytes
+        .sublist(8)
+        .map((b) => b.toRadixString(16).padLeft(2, '0').toUpperCase())
+        .join();
+  }
+
   void _step(int delta) {
+    if (_rawByteMode) {
+      setState(() => _rawByte = (_rawByte + delta) & 0xFF);
+      unawaited(_sendRawByte());
+      return;
+    }
     final bank = _bank;
     if (bank == null || bank.commands.isEmpty) return;
     setState(() {
@@ -113,6 +140,26 @@ class _CommandHunterState extends State<CommandHunter> {
       if (_commandIndex < 0) _commandIndex += bank.commands.length;
     });
     unawaited(_sendCurrent());
+  }
+
+  /// Отправляет текущий сырой байт и логирует пару байт→эфир.
+  Future<void> _sendRawByte() async {
+    final prefix = _prefix;
+    if (prefix.length != 16) return;
+    final command = _rawCommandHex;
+    widget.txLog.add(TxLogEntry(
+      timestamp: DateTime.now(),
+      prefixHex: prefix,
+      commandHex: command,
+      isStop: _rawByte == 0,
+      durationMs: 700,
+    ));
+    await _gateway.broadcastCommand(
+      prefixHex: prefix,
+      commandHex: command,
+      manufacturerId: 0xFF,
+      durationMs: 700,
+    );
   }
 
   void _toggleAuto() {
@@ -278,7 +325,7 @@ class _CommandHunterState extends State<CommandHunter> {
               child: Column(
                 children: <Widget>[
                   Text(
-                    _currentCommand,
+                    _rawByteMode ? _rawCommandHex : _currentCommand,
                     style: const TextStyle(
                       fontSize: 32,
                       fontWeight: FontWeight.w700,
@@ -286,7 +333,9 @@ class _CommandHunterState extends State<CommandHunter> {
                     ),
                   ),
                   Text(
-                    'Команда ${_commandIndex + 1} из ${bank.commands.length}',
+                    _rawByteMode
+                        ? 'Сырой байт 0x${_rawByte.toRadixString(16).padLeft(2, '0').toUpperCase()} из 0xFF'
+                        : 'Команда ${_commandIndex + 1} из ${bank.commands.length}',
                     style: const TextStyle(color: NoctwavePalette.textSecondary),
                   ),
                   const SizedBox(height: 12),
@@ -302,7 +351,9 @@ class _CommandHunterState extends State<CommandHunter> {
                       FilledButton.icon(
                         icon: const Icon(Icons.send),
                         label: const Text('Отправить'),
-                        onPressed: () => unawaited(_sendCurrent()),
+                        onPressed: () => unawaited(
+                          _rawByteMode ? _sendRawByte() : _sendCurrent(),
+                        ),
                       ),
                       const SizedBox(width: 8),
                       IconButton.outlined(
@@ -311,6 +362,19 @@ class _CommandHunterState extends State<CommandHunter> {
                         onPressed: () => _step(1),
                       ),
                     ],
+                  ),
+                  const SizedBox(height: 8),
+                  // Переключение: перебирать таблицу банка или сырые байты.
+                  SwitchListTile(
+                    dense: true,
+                    contentPadding: EdgeInsets.zero,
+                    title: const Text('Перебор сырых байтов 0x00..0xFF'),
+                    subtitle: const Text(
+                      'Для моделей с неизвестной таблицей: идём по байтам, '
+                      'пока мотор не отреагирует',
+                    ),
+                    value: _rawByteMode,
+                    onChanged: (v) => setState(() => _rawByteMode = v),
                   ),
                 ],
               ),
