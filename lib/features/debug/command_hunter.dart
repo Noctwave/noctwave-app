@@ -100,7 +100,7 @@ class _CommandHunterState extends State<CommandHunter> {
     await _gateway.broadcastCommand(
       prefixHex: prefix,
       commandHex: command,
-      manufacturerId: 0xFFF0,
+      manufacturerId: 0xFF,
       durationMs: 700,
     );
   }

@@ -2,24 +2,39 @@ import 'dart:async';
 
 import 'ble_advertiser.dart';
 
-/// Непрерывная поканальная передача (ТЗ 5.4, watchdog ~800 мс).
+/// Непрерывная поканальная передача.
+///
+/// Тайминги сверены с оригиналом (`BleManager24.h`):
+/// - реклама держится 1 с, затем `stopAdvertising`;
+/// - между пакетами ≥ 60 мс;
+/// - одинаковый payload в пределах 300 мс игнорируется (дедуп).
 ///
 /// Устройство помнит последнюю команду КАЖДОГО канала и работает, пока
 /// получает broadcast. iOS может вещать только один пакет за раз, поэтому
-/// активные каналы чередуются (round-robin) с интервалом ~250 мс — каждый
-/// канал обновляется чаще watchdog, и переключение/включение одного мотора
-/// НЕ сбрасывает другой.
+/// активные каналы чередуются (round-robin) — каждый канал обновляется
+/// чаще watchdog, и включение одного мотора НЕ сбрасывает другой.
 class ChannelMixer {
   ChannelMixer({
     required this._gateway,
     required this._prefixHex,
     required this._manufacturerId,
     this.tickMs = 250,
+    this.advWindowMs = 1000,
+    this.dedupeMs = 300,
   });
+
   final BleAdvertiserGateway _gateway;
   final String _prefixHex;
   final int _manufacturerId;
+
+  /// Интервал между пакетами ротации (≥60 мс по оригиналу).
   final int tickMs;
+
+  /// Сколько держится реклама одного пакета (1 с в оригинале).
+  final int advWindowMs;
+
+  /// Дедуп одинакового payload в пределах этого окна.
+  final int dedupeMs;
 
   /// channelId → текущая команда (null/стоп = канал не вещаем).
   final Map<String, String> _active = <String, String>{};
@@ -28,6 +43,8 @@ class ChannelMixer {
   Timer? _timer;
   int _cursor = 0;
   bool _sending = false;
+  String _lastPayloadHex = '';
+  int _lastPayloadAt = 0;
 
   bool get isRunning => _timer?.isActive ?? false;
 
@@ -93,14 +110,24 @@ class ChannelMixer {
       final id = ids[_cursor];
       _cursor++;
       final cmd = _active[id];
-      if (cmd != null) {
-        await _gateway.broadcastCommand(
-          prefixHex: _prefixHex,
-          commandHex: cmd,
-          manufacturerId: _manufacturerId,
-          durationMs: 0,
-        );
+      if (cmd == null) return;
+
+      // Дедуп: одинаковый пакет в пределах dedupeMs не повторяем.
+      final now = DateTime.now().millisecondsSinceEpoch;
+      final payloadKey = '$_prefixHex:$cmd';
+      if (payloadKey == _lastPayloadHex && now - _lastPayloadAt < dedupeMs) {
+        return;
       }
+      _lastPayloadHex = payloadKey;
+      _lastPayloadAt = now;
+
+      // Реклама держится advWindowMs (1 с в оригинале), потом гаснет.
+      await _gateway.broadcastCommand(
+        prefixHex: _prefixHex,
+        commandHex: cmd,
+        manufacturerId: _manufacturerId,
+        durationMs: advWindowMs,
+      );
     } finally {
       _sending = false;
     }

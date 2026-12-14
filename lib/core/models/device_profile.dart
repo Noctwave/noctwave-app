@@ -104,7 +104,9 @@ class DeviceProfile {
   /// 8-байтовый префикс устройства, HEX (ТЗ 5.1).
   final String broadcastPrefixHex;
 
-  /// Manufacturer ID для Android ManufacturerData (0xFFF0 = 65520).
+  /// Company ID для Android ManufacturerData.
+  /// 255 (0xFF) — по декомпиляции LoveSpouse 4.2.6
+  /// (`addManufacturerData(255, payload)`), НЕ 0xFFF0.
   final int manufacturerId;
   final List<DeviceChannel> channels;
   final DateTime? createdAt;
@@ -115,7 +117,7 @@ class DeviceProfile {
         name: json['name'] as String,
         localImagePath: json['localImagePath'] as String?,
         broadcastPrefixHex: json['broadcastPrefixHex'] as String,
-        manufacturerId: (json['manufacturerId'] as num?)?.toInt() ?? 65520,
+        manufacturerId: (json['manufacturerId'] as num?)?.toInt() ?? 0xFF,
         channels: ((json['channels'] as List<dynamic>?) ?? <dynamic>[])
             .map((e) => DeviceChannel.fromJson(e as Map<String, dynamic>))
             .toList(),

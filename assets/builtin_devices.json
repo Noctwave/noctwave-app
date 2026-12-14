@@ -1,29 +1,94 @@
 {
-  "version": 2,
-  "comment": "Оффлайн-база пресетов. Команды проверены на железе (HCI-логи fa-architect/mcontrol, OpenSpouse PROTOCOL.md). Семейство 6DB643CE97FE427C: 9 паттернов на канал. Семейство wbMSE (77624D5345, barcode 4923): префикс из живого ответа API, команды уточняются через Command Hunter.",
+  "version": 3,
+  "comment": "Команды восстановлены из декомпиляции LoveSpouse 4.2.6 (BleCommandUtil). Payload: 00=стоп, 11..19=режимы 1..9, 30..39=CH1(толчки), 40..49=CH2(вибрация). Company ID=255 (0xFF). Префикс wbMSE=77624D5345 -> эфирный 6DB643CE97FE427C.",
   "devices": [
     {
       "id": "builtin-single-9",
-      "name": "Один мотор (9 паттернов)",
+      "name": "Один мотор (9 режимов)",
       "broadcastPrefixHex": "6DB643CE97FE427C",
-      "manufacturerId": 65520,
+      "manufacturerId": 255,
       "channels": [
         {
           "id": "ch_all",
           "name": "Вибрация",
           "type": "vibrate",
           "stopCmdHex": "E5157D",
-          "intensityStepsHex": ["E5157D", "E49C6C", "E7075E", "E68E4F", "E1313B", "E0B82A", "E32318", "E2AA09", "ED5DF1", "ECD4E0"],
+          "intensityStepsHex": [
+            "E5157D",
+            "F41D7C",
+            "F7864E",
+            "F60F5F",
+            "F1B02B",
+            "F0393A",
+            "F3A208",
+            "F22B19",
+            "FDDCE1",
+            "FC55F0"
+          ],
           "presets": [
-            { "id": "p1", "label": "Режим 1", "cmdHex": "E49C6C", "icon": "speed_1", "isCustom": false },
-            { "id": "p2", "label": "Режим 2", "cmdHex": "E7075E", "icon": "speed_2", "isCustom": false },
-            { "id": "p3", "label": "Режим 3", "cmdHex": "E68E4F", "icon": "speed_3", "isCustom": false },
-            { "id": "p4", "label": "Режим 4", "cmdHex": "E1313B", "icon": "speed_4", "isCustom": false },
-            { "id": "p5", "label": "Режим 5", "cmdHex": "E0B82A", "icon": "speed_5", "isCustom": false },
-            { "id": "p6", "label": "Режим 6", "cmdHex": "E32318", "icon": "speed_6", "isCustom": false },
-            { "id": "p7", "label": "Режим 7", "cmdHex": "E2AA09", "icon": "speed_7", "isCustom": false },
-            { "id": "p8", "label": "Режим 8", "cmdHex": "ED5DF1", "icon": "speed_8", "isCustom": false },
-            { "id": "p9", "label": "Режим 9", "cmdHex": "ECD4E0", "icon": "speed_9", "isCustom": false }
+            {
+              "id": "p1",
+              "label": "Режим 1",
+              "cmdHex": "F41D7C",
+              "icon": "speed_1",
+              "isCustom": false
+            },
+            {
+              "id": "p2",
+              "label": "Режим 2",
+              "cmdHex": "F7864E",
+              "icon": "speed_2",
+              "isCustom": false
+            },
+            {
+              "id": "p3",
+              "label": "Режим 3",
+              "cmdHex": "F60F5F",
+              "icon": "speed_3",
+              "isCustom": false
+            },
+            {
+              "id": "p4",
+              "label": "Режим 4",
+              "cmdHex": "F1B02B",
+              "icon": "speed_4",
+              "isCustom": false
+            },
+            {
+              "id": "p5",
+              "label": "Режим 5",
+              "cmdHex": "F0393A",
+              "icon": "speed_5",
+              "isCustom": false
+            },
+            {
+              "id": "p6",
+              "label": "Режим 6",
+              "cmdHex": "F3A208",
+              "icon": "speed_6",
+              "isCustom": false
+            },
+            {
+              "id": "p7",
+              "label": "Режим 7",
+              "cmdHex": "F22B19",
+              "icon": "speed_7",
+              "isCustom": false
+            },
+            {
+              "id": "p8",
+              "label": "Режим 8",
+              "cmdHex": "FDDCE1",
+              "icon": "speed_8",
+              "isCustom": false
+            },
+            {
+              "id": "p9",
+              "label": "Режим 9",
+              "cmdHex": "FC55F0",
+              "icon": "speed_9",
+              "isCustom": false
+            }
           ]
         }
       ]
@@ -32,24 +97,89 @@
       "id": "builtin-dual",
       "name": "Два мотора (толчки + вибрация)",
       "broadcastPrefixHex": "6DB643CE97FE427C",
-      "manufacturerId": 65520,
+      "manufacturerId": 255,
       "channels": [
         {
           "id": "ch_stroke",
           "name": "Толчки",
           "type": "vibrate",
           "stopCmdHex": "D5964C",
-          "intensityStepsHex": ["D5964C", "D41F5D", "D7846F", "D60D7E", "D1B20A", "D03B1B", "D3A029", "D22938", "DDDEC0", "DC57D1"],
+          "intensityStepsHex": [
+            "D5964C",
+            "D41F5D",
+            "D7846F",
+            "D60D7E",
+            "D1B20A",
+            "D03B1B",
+            "D3A029",
+            "D22938",
+            "DDDEC0",
+            "DC57D1"
+          ],
           "presets": [
-            { "id": "p1", "label": "Режим 1", "cmdHex": "D41F5D", "icon": "speed_1", "isCustom": false },
-            { "id": "p2", "label": "Паттерн 2", "cmdHex": "D7846F", "icon": "speed_2", "isCustom": false },
-            { "id": "p3", "label": "Режим 3", "cmdHex": "D60D7E", "icon": "speed_3", "isCustom": false },
-            { "id": "p4", "label": "Паттерн 4", "cmdHex": "D1B20A", "icon": "speed_4", "isCustom": false },
-            { "id": "p5", "label": "Паттерн 5", "cmdHex": "D03B1B", "icon": "speed_5", "isCustom": false },
-            { "id": "p6", "label": "Паттерн 6", "cmdHex": "D3A029", "icon": "speed_6", "isCustom": false },
-            { "id": "p7", "label": "Паттерн 7", "cmdHex": "D22938", "icon": "speed_7", "isCustom": false },
-            { "id": "p8", "label": "Паттерн 8", "cmdHex": "DDDEC0", "icon": "speed_8", "isCustom": false },
-            { "id": "p9", "label": "Режим 9", "cmdHex": "DC57D1", "icon": "speed_9", "isCustom": false }
+            {
+              "id": "p1",
+              "label": "Режим 1",
+              "cmdHex": "D41F5D",
+              "icon": "speed_1",
+              "isCustom": false
+            },
+            {
+              "id": "p2",
+              "label": "Режим 2",
+              "cmdHex": "D7846F",
+              "icon": "speed_2",
+              "isCustom": false
+            },
+            {
+              "id": "p3",
+              "label": "Режим 3",
+              "cmdHex": "D60D7E",
+              "icon": "speed_3",
+              "isCustom": false
+            },
+            {
+              "id": "p4",
+              "label": "Режим 4",
+              "cmdHex": "D1B20A",
+              "icon": "speed_4",
+              "isCustom": false
+            },
+            {
+              "id": "p5",
+              "label": "Режим 5",
+              "cmdHex": "D03B1B",
+              "icon": "speed_5",
+              "isCustom": false
+            },
+            {
+              "id": "p6",
+              "label": "Режим 6",
+              "cmdHex": "D3A029",
+              "icon": "speed_6",
+              "isCustom": false
+            },
+            {
+              "id": "p7",
+              "label": "Режим 7",
+              "cmdHex": "D22938",
+              "icon": "speed_7",
+              "isCustom": false
+            },
+            {
+              "id": "p8",
+              "label": "Режим 8",
+              "cmdHex": "DDDEC0",
+              "icon": "speed_8",
+              "isCustom": false
+            },
+            {
+              "id": "p9",
+              "label": "Режим 9",
+              "cmdHex": "DC57D1",
+              "icon": "speed_9",
+              "isCustom": false
+            }
           ]
         },
         {
@@ -57,49 +187,82 @@
           "name": "Вибрация",
           "type": "vibrate",
           "stopCmdHex": "A5113F",
-          "intensityStepsHex": ["A5113F", "A4982E", "A7031C", "A68A0D", "A13579", "A0BC68", "A3275A", "A2AE4B", "AD59B3", "ACD0A2"],
+          "intensityStepsHex": [
+            "A5113F",
+            "A4982E",
+            "A7031C",
+            "A68A0D",
+            "A13579",
+            "A0BC68",
+            "A3275A",
+            "A2AE4B",
+            "AD59B3",
+            "ACD0A2"
+          ],
           "presets": [
-            { "id": "p1", "label": "Режим 1", "cmdHex": "A4982E", "icon": "speed_1", "isCustom": false },
-            { "id": "p2", "label": "Паттерн 2", "cmdHex": "A7031C", "icon": "speed_2", "isCustom": false },
-            { "id": "p3", "label": "Режим 3", "cmdHex": "A68A0D", "icon": "speed_3", "isCustom": false },
-            { "id": "p4", "label": "Паттерн 4", "cmdHex": "A13579", "icon": "speed_4", "isCustom": false },
-            { "id": "p5", "label": "Паттерн 5", "cmdHex": "A0BC68", "icon": "speed_5", "isCustom": false },
-            { "id": "p6", "label": "Паттерн 6", "cmdHex": "A3275A", "icon": "speed_6", "isCustom": false },
-            { "id": "p7", "label": "Паттерн 7", "cmdHex": "A2AE4B", "icon": "speed_7", "isCustom": false },
-            { "id": "p8", "label": "Паттерн 8", "cmdHex": "AD59B3", "icon": "speed_8", "isCustom": false },
-            { "id": "p9", "label": "Режим 9", "cmdHex": "ACD0A2", "icon": "speed_9", "isCustom": false }
-          ]
-        }
-      ]
-    },
-    {
-      "id": "builtin-wbmse",
-      "name": "wbMSE (barcode 4923, AAGS079)",
-      "broadcastPrefixHex": "77624D5345",
-      "manufacturerId": 65520,
-      "channels": [
-        {
-          "id": "ch_1",
-          "name": "Мотор 1",
-          "type": "vibrate",
-          "stopCmdHex": "E5157D",
-          "intensityStepsHex": ["E5157D", "E49C6C", "E7075E", "E68E4F", "E1313B", "E0B82A", "E32318", "E2AA09", "ED5DF1", "ECD4E0"],
-          "presets": [
-            { "id": "p1", "label": "Режим 1", "cmdHex": "E49C6C", "icon": "speed_1", "isCustom": false },
-            { "id": "p3", "label": "Режим 3", "cmdHex": "E68E4F", "icon": "speed_3", "isCustom": false },
-            { "id": "p9", "label": "Режим 9", "cmdHex": "ECD4E0", "icon": "speed_9", "isCustom": false }
-          ]
-        },
-        {
-          "id": "ch_2",
-          "name": "Мотор 2",
-          "type": "vibrate",
-          "stopCmdHex": "E5157D",
-          "intensityStepsHex": ["E5157D", "E49C6C", "E7075E", "E68E4F", "E1313B", "E0B82A", "E32318", "E2AA09", "ED5DF1", "ECD4E0"],
-          "presets": [
-            { "id": "p1", "label": "Режим 1", "cmdHex": "E49C6C", "icon": "speed_1", "isCustom": false },
-            { "id": "p3", "label": "Режим 3", "cmdHex": "E68E4F", "icon": "speed_3", "isCustom": false },
-            { "id": "p9", "label": "Режим 9", "cmdHex": "ECD4E0", "icon": "speed_9", "isCustom": false }
+            {
+              "id": "p1",
+              "label": "Режим 1",
+              "cmdHex": "A4982E",
+              "icon": "speed_1",
+              "isCustom": false
+            },
+            {
+              "id": "p2",
+              "label": "Режим 2",
+              "cmdHex": "A7031C",
+              "icon": "speed_2",
+              "isCustom": false
+            },
+            {
+              "id": "p3",
+              "label": "Режим 3",
+              "cmdHex": "A68A0D",
+              "icon": "speed_3",
+              "isCustom": false
+            },
+            {
+              "id": "p4",
+              "label": "Режим 4",
+              "cmdHex": "A13579",
+              "icon": "speed_4",
+              "isCustom": false
+            },
+            {
+              "id": "p5",
+              "label": "Режим 5",
+              "cmdHex": "A0BC68",
+              "icon": "speed_5",
+              "isCustom": false
+            },
+            {
+              "id": "p6",
+              "label": "Режим 6",
+              "cmdHex": "A3275A",
+              "icon": "speed_6",
+              "isCustom": false
+            },
+            {
+              "id": "p7",
+              "label": "Режим 7",
+              "cmdHex": "A2AE4B",
+              "icon": "speed_7",
+              "isCustom": false
+            },
+            {
+              "id": "p8",
+              "label": "Режим 8",
+              "cmdHex": "AD59B3",
+              "icon": "speed_8",
+              "isCustom": false
+            },
+            {
+              "id": "p9",
+              "label": "Режим 9",
+              "cmdHex": "ACD0A2",
+              "icon": "speed_9",
+              "isCustom": false
+            }
           ]
         }
       ]
@@ -108,14 +271,16 @@
       "id": "builtin-manual",
       "name": "Пустой профиль (Command Hunter)",
       "broadcastPrefixHex": "6DB643CE97FE427C",
-      "manufacturerId": 65520,
+      "manufacturerId": 255,
       "channels": [
         {
           "id": "ch_vibe",
           "name": "Канал 1",
           "type": "generic",
           "stopCmdHex": "E5157D",
-          "intensityStepsHex": ["E5157D"],
+          "intensityStepsHex": [
+            "E5157D"
+          ],
           "presets": []
         }
       ]
@@ -123,20 +288,64 @@
   ],
   "commandBanks": [
     {
-      "name": "Базовые (эталон ТЗ)",
-      "commands": ["E5157D", "E49C6C", "E68E4F", "F41D7C", "F7864E", "EE0DC7"]
+      "name": "Режимы 1-9 (0x11-0x19)",
+      "commands": [
+        "E5157D",
+        "F41D7C",
+        "F7864E",
+        "F60F5F",
+        "F1B02B",
+        "F0393A",
+        "F3A208",
+        "F22B19",
+        "FDDCE1",
+        "FC55F0"
+      ]
     },
     {
-      "name": "Общий канал (9 паттернов)",
-      "commands": ["E5157D", "E49C6C", "E7075E", "E68E4F", "E1313B", "E0B82A", "E32318", "E2AA09", "ED5DF1", "ECD4E0"]
+      "name": "Стоп + режимы",
+      "commands": [
+        "E5157D",
+        "F41D7C",
+        "F7864E",
+        "F60F5F",
+        "F1B02B",
+        "F0393A",
+        "F3A208",
+        "F22B19",
+        "FDDCE1",
+        "FC55F0"
+      ]
     },
     {
-      "name": "Толчки CH1 (9 паттернов)",
-      "commands": ["D5964C", "D41F5D", "D7846F", "D60D7E", "D1B20A", "D03B1B", "D3A029", "D22938", "DDDEC0", "DC57D1"]
+      "name": "CH1 толчки (0x30-0x39)",
+      "commands": [
+        "D5964C",
+        "D41F5D",
+        "D7846F",
+        "D60D7E",
+        "D1B20A",
+        "D03B1B",
+        "D3A029",
+        "D22938",
+        "DDDEC0",
+        "DC57D1"
+      ]
     },
     {
-      "name": "Вибрация CH2 (9 паттернов)",
-      "commands": ["A5113F", "A4982E", "A7031C", "A68A0D", "A13579", "A0BC68", "A3275A", "A2AE4B", "AD59B3", "ACD0A2"]
+      "name": "CH2 вибрация (0x40-0x49)",
+      "commands": [
+        "A5113F",
+        "A4982E",
+        "A7031C",
+        "A68A0D",
+        "A13579",
+        "A0BC68",
+        "A3275A",
+        "A2AE4B",
+        "AD59B3",
+        "ACD0A2"
+      ]
     }
   ]
 }

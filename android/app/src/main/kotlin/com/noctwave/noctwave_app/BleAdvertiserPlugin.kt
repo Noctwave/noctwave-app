@@ -9,25 +9,32 @@ import android.bluetooth.le.AdvertiseSettings
 import android.bluetooth.le.BluetoothLeAdvertiser
 import android.content.Context
 import android.content.pm.PackageManager
-import android.os.Build
 import android.os.Handler
 import android.os.Looper
+import android.os.ParcelUuid
 import androidx.core.content.ContextCompat
 import io.flutter.embedding.engine.plugins.FlutterPlugin
 import io.flutter.plugin.common.MethodCall
 import io.flutter.plugin.common.MethodChannel
 
 /**
- * Нативный BLE-рекламщик Android (ТЗ 5.2).
+ * Нативный BLE-рекламщик Android (протокол LoveSpouse 2.4G).
  *
- * Non-connectable BLE Advertising с ManufacturerData (0xFFF0),
- * 11-байтовый пейлоад prefix[8] + command[3]. Без GATT-подключения.
- * Геолокация не требуется: advertise-only на Android 10+ без сканирования.
+ * Параметры сверены с декомпиляцией официального приложения 4.2.6
+ * (`com.weibuiot.lib_device.ble.BleManager24`):
+ * - Company ID 255 (0xFF), payload 11 байт: prefix[8] + command[3];
+ * - Service UUID 0000ae8f-… в рекламном пакете;
+ * - ADVERTISE_MODE_BALANCED, connectable, timeout 2000 мс.
  */
 class BleAdvertiserPlugin : FlutterPlugin, MethodChannel.MethodCallHandler {
     companion object {
         private const val CHANNEL_NAME = "com.pulselocal/ble_advertiser"
-        private const val MANUFACTURER_ID_DEFAULT = 0xFFF0
+
+        /// Company ID из декомпиляции LoveSpouse 4.2.6: addManufacturerData(255, …).
+        private const val MANUFACTURER_ID_DEFAULT = 0xFF
+
+        /// Service UUID, который оригинал кладёт в рекламный пакет 2.4G.
+        private const val SERVICE_UUID_2G4 = "0000ae8f-0000-1000-8000-00805f9b34fb"
     }
 
     private lateinit var channel: MethodChannel
@@ -128,17 +135,22 @@ class BleAdvertiserPlugin : FlutterPlugin, MethodChannel.MethodCallHandler {
         val payload = hexToBytes(prefixHex) + hexToBytes(commandHex)
         if (payload.size != 11) return false
 
+        // Параметры сверены с оригиналом (BleManager24.d/e):
+        // mode BALANCED, connectable=true, txPower HIGH, timeout 2000,
+        // и в рекламу добавляется Service UUID ae8f.
         val settings = AdvertiseSettings.Builder()
-            .setAdvertiseMode(AdvertiseSettings.ADVERTISE_MODE_LOW_LATENCY)
+            .setAdvertiseMode(AdvertiseSettings.ADVERTISE_MODE_BALANCED)
             .setTxPowerLevel(AdvertiseSettings.ADVERTISE_TX_POWER_HIGH)
-            .setConnectable(false)
-            .setTimeout(0) // остановка управляется таймером движка
+            .setConnectable(true)
+            .setTimeout(2000)
             .build()
 
-        // Строго без deviceName и TxPowerLevel — иначе смещаются байты (ТЗ 5.2).
+        // Оригинал: addServiceUuid(0000ae8f-...) + addManufacturerData(255, payload).
+        // includeDeviceName/TxPowerLevel выключены, чтобы не смещать байты.
         val data = AdvertiseData.Builder()
             .setIncludeDeviceName(false)
             .setIncludeTxPowerLevel(false)
+            .addServiceUuid(ParcelUuid.fromString(SERVICE_UUID_2G4))
             .addManufacturerData(manufacturerId, payload)
             .build()
 

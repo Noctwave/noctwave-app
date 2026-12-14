@@ -1,15 +1,39 @@
-/// Проверенные таблицы команд протокола LoveSpouse (BroadLink Fastcon).
+/// Проверенные таблицы команд протокола LoveSpouse (2.4G BLE broadcast).
 ///
-/// Источники: живой ответ zlmicro API (barcode 4923), RfPayloadEncoder
-/// (порт love-spouse-controller, MIT), HCI-логи mcontrol, OpenSpouse.
+/// Источник — декомпиляция официального приложения LoveSpouse 4.2.6
+/// (`com.weibuiot.lib_device.ble.BleCommandUtil`), сверено с HCI-логами
+/// mcontrol и OpenSpouse.
 ///
-/// Ключевой факт: сырой 5-байтовый префикс из API (wbMSE = 77 62 4d 53 45)
-/// прогоняется через get_rf_payload и даёт эфирный префикс
-/// 6DB643CE97FE427C. Команды — однобайтовые: 0x00 стоп, 0x01–0x09 паттерны.
+/// Ключевые факты из декомпиля:
+/// - Company ID в ManufacturerData — **255 (0xFF)**, не 0xFFF0.
+/// - Префикс по умолчанию — ASCII `wbMSE` = `77 62 4D 53 45`
+///   (используется, если у устройства нет своего `BroadcastPrefix`).
+/// - Payload — ОДИН байт: `00` стоп, `11`..`19` режимы 1..9, `20` «другое».
+/// - Двухканальные: CH1 (толчки) = `30`..`39`, CH2 (вибрация) = `40`..`49`.
+/// - Эфирные 11 байт собирает `RfPayloadEncoder` (преамбула + CRC16 +
+///   два прохода LFSR-whitening, адрес в обратном порядке).
 library;
 
 import '../ble/rf_payload_encoder.dart';
 import '../models/device_profile.dart';
+
+/// Байты сырых команд протокола.
+abstract final class CommandBytes {
+  /// Стоп — общий для всех каналов.
+  static const int stop = 0x00;
+
+  /// «Другое» (custom) — из `BleCommandUtil.i()`.
+  static const int other = 0x20;
+
+  /// Режимы 1..9: байт = 0x10 + N.
+  static int mode(int n) => 0x10 + n;
+
+  /// CH1 (толчки): байт = 0x30 + индекс.
+  static int stroke(int index) => 0x30 + index;
+
+  /// CH2 (вибрация): байт = 0x40 + индекс.
+  static int vibe(int index) => 0x40 + index;
+}
 
 /// Семейство устройств: эфирный префикс + проверенные каналы.
 class DeviceFamily {
@@ -18,7 +42,7 @@ class DeviceFamily {
     required this.name,
     required this.prefixHex,
     required this.channels,
-    this.manufacturerId = 0xFFF0,
+    this.manufacturerId = KnownDevices.companyId,
     this.note,
   });
 
@@ -31,35 +55,45 @@ class DeviceFamily {
 }
 
 abstract final class KnownDevices {
-  /// Сырой префикс семейства wbMSE из API (ASCII "wbMSE").
+  /// Company ID из декомпиля: `addManufacturerData(255, payload)`.
+  static const int companyId = 0xFF;
+
+  /// Сырой префикс по умолчанию (ASCII "wbMSE") — `77 62 4d 53 45`.
   static const List<int> rawWbMse = <int>[0x77, 0x62, 0x4D, 0x53, 0x45];
 
-  /// Эфирные команды общего канала, посчитанные RfPayloadEncoder
-  /// из сырых 0x00–0x09 (контрольный вектор сверен с ТЗ).
-  static const List<String> allSteps = <String>[
-    'E5157D', // 0x00 стоп
-    'E49C6C', // 0x01
-    'E7075E', // 0x02
-    'E68E4F', // 0x03
-    'E1313B', // 0x04
-    'E0B82A', // 0x05
-    'E32318', // 0x06
-    'E2AA09', // 0x07
-    'ED5DF1', // 0x08
-    'ECD4E0', // 0x09
-  ];
+  /// Эфирная команда для сырого префикса и байта команды.
+  static String airCommand(List<int> rawPrefix, int commandByte) {
+    final bytes = RfPayloadEncoder.encodeCommand(rawPrefix, commandByte);
+    return bytes
+        .sublist(8)
+        .map((b) => b.toRadixString(16).padLeft(2, '0').toUpperCase())
+        .join();
+  }
 
-  /// Канал «Толчки» (CH1) — HCI-логи mcontrol.
-  static const List<String> strokeSteps = <String>[
-    'D5964C', 'D41F5D', 'D7846F', 'D60D7E', 'D1B20A',
-    'D03B1B', 'D3A029', 'D22938', 'DDDEC0', 'DC57D1',
-  ];
+  /// Эфирный 8-байтовый префикс из сырого.
+  static String airPrefix(List<int> rawPrefix) =>
+      RfPayloadEncoder.airPrefixHex(rawPrefix);
 
-  /// Канал «Вибрация» (CH2) — HCI-логи mcontrol.
-  static const List<String> vibeSteps = <String>[
-    'A5113F', 'A4982E', 'A7031C', 'A68A0D', 'A13579',
-    'A0BC68', 'A3275A', 'A2AE4B', 'AD59B3', 'ACD0A2',
-  ];
+  /// Ступени общего канала: стоп + режимы 1..9 (`00`, `11`..`19`).
+  static List<String> stepsFor(List<int> rawPrefix) => <String>[
+        airCommand(rawPrefix, CommandBytes.stop),
+        for (var n = 1; n <= 9; n++) airCommand(rawPrefix, CommandBytes.mode(n)),
+      ];
+
+  /// Ступени CH1 (толчки): `30`..`39`.
+  static List<String> strokeStepsFor(List<int> rawPrefix) => <String>[
+        for (var i = 0; i <= 9; i++) airCommand(rawPrefix, CommandBytes.stroke(i)),
+      ];
+
+  /// Ступени CH2 (вибрация): `40`..`49`.
+  static List<String> vibeStepsFor(List<int> rawPrefix) => <String>[
+        for (var i = 0; i <= 9; i++) airCommand(rawPrefix, CommandBytes.vibe(i)),
+      ];
+
+  // Удобные геттеры для эталонного префикса wbMSE.
+  static List<String> get allSteps => stepsFor(rawWbMse);
+  static List<String> get strokeSteps => strokeStepsFor(rawWbMse);
+  static List<String> get vibeSteps => vibeStepsFor(rawWbMse);
 
   static List<PresetCommand> _presets(List<String> steps) => <PresetCommand>[
         for (var i = 1; i < steps.length; i++)
@@ -71,18 +105,9 @@ abstract final class KnownDevices {
           ),
       ];
 
-  /// Строит каналы из сырого префикса API на лету (get_rf_payload).
-  /// Работает для любого семейства, включая редкие модели и клоны.
+  /// Каналы из сырого префикса API — рассчитываются на лету (Fastcon).
   static List<DeviceChannel> channelsFromRawPrefix(List<int> raw) {
-    String cmd(int rawByte) {
-      final bytes = RfPayloadEncoder.encodeCommand(raw, rawByte);
-      return bytes
-          .sublist(8)
-          .map((b) => b.toRadixString(16).padLeft(2, '0').toUpperCase())
-          .join();
-    }
-
-    final steps = <String>[for (var i = 0; i <= 9; i++) cmd(i)];
+    final steps = stepsFor(raw);
     return <DeviceChannel>[
       DeviceChannel(
         id: 'ch_1',
@@ -95,38 +120,42 @@ abstract final class KnownDevices {
     ];
   }
 
-  /// Двухканальное устройство (толчки + вибрация), эфирный префикс.
-  static DeviceFamily dualMotor() => DeviceFamily(
-        id: 'dual-6db6',
-        name: 'Два мотора (толчки + вибрация)',
-        prefixHex: '6DB643CE97FE427C',
-        note: 'Проверено на железе (HCI-логи). Каналы независимы.',
-        channels: <DeviceChannel>[
-          DeviceChannel(
-            id: 'ch_stroke',
-            name: 'Толчки',
-            type: ChannelType.vibrate,
-            stopCmdHex: strokeSteps.first,
-            intensityStepsHex: strokeSteps,
-            presets: _presets(strokeSteps),
-          ),
-          DeviceChannel(
-            id: 'ch_vibe',
-            name: 'Вибрация',
-            type: ChannelType.vibrate,
-            stopCmdHex: vibeSteps.first,
-            intensityStepsHex: vibeSteps,
-            presets: _presets(vibeSteps),
-          ),
-        ],
-      );
+  /// Двухканальное устройство: независимые каналы «Толчки» и «Вибрация».
+  static DeviceFamily dualMotor() {
+    final stroke = strokeStepsFor(rawWbMse);
+    final vibe = vibeStepsFor(rawWbMse);
+    return DeviceFamily(
+      id: 'dual-6db6',
+      name: 'Два мотора (толчки + вибрация)',
+      prefixHex: airPrefix(rawWbMse),
+      note: 'Каналы независимы: CH1 = 0x30..0x39, CH2 = 0x40..0x49.',
+      channels: <DeviceChannel>[
+        DeviceChannel(
+          id: 'ch_stroke',
+          name: 'Толчки',
+          type: ChannelType.vibrate,
+          stopCmdHex: stroke.first,
+          intensityStepsHex: stroke,
+          presets: _presets(stroke),
+        ),
+        DeviceChannel(
+          id: 'ch_vibe',
+          name: 'Вибрация',
+          type: ChannelType.vibrate,
+          stopCmdHex: vibe.first,
+          intensityStepsHex: vibe,
+          presets: _presets(vibe),
+        ),
+      ],
+    );
+  }
 
-  /// Одноканальное устройство массового семейства (9 паттернов).
+  /// Одноканальное устройство (общий канал, 9 режимов).
   static DeviceFamily singleMotor() => DeviceFamily(
         id: 'single-6db6',
-        name: 'Один мотор (9 паттернов)',
-        prefixHex: '6DB643CE97FE427C',
-        note: 'Команды посчитаны из сырых 0x00–0x09 (Fastcon).',
+        name: 'Один мотор (9 режимов)',
+        prefixHex: airPrefix(rawWbMse),
+        note: 'Режимы 1..9 = байты 0x11..0x19 (декомпиль 4.2.6).',
         channels: channelsFromRawPrefix(rawWbMse),
       );
 

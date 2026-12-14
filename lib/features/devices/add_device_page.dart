@@ -49,7 +49,7 @@ class _AddDevicePageState extends State<AddDevicePage> {
           ? 'Моё устройство'
           : _nameController.text.trim(),
       broadcastPrefixHex: prefix.toUpperCase(),
-      manufacturerId: 0xFFF0,
+      manufacturerId: 0xFF,
       channels: <DeviceChannel>[
         const DeviceChannel(
           id: 'ch_1',

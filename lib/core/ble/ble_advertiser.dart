@@ -9,7 +9,7 @@ enum BluetoothAdapterState { unknown, ready, poweredOff, unauthorized, unsupport
 /// Контракт нативного BLE-моста `com.pulselocal/ble_advertiser` (ТЗ 7.2).
 ///
 /// Единый интерфейс над:
-/// - Android: `BluetoothLeAdvertiser` + ManufacturerData 0xFFF0 (ТЗ 5.2);
+/// - Android: `BluetoothLeAdvertiser` + ManufacturerData 0xFF (company 255) (ТЗ 5.2);
 /// - iOS: `CBPeripheralManager` + шесть Service CBUUID (ТЗ 5.3).
 abstract class BleAdvertiserGateway {
   Future<BluetoothAdapterState> getBluetoothState();

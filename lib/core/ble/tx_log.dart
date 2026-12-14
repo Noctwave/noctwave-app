@@ -10,7 +10,7 @@ class TxLogEntry {
     required this.commandHex,
     required this.isStop,
     required this.durationMs,
-    this.manufacturerId = 0xFFF0,
+    this.manufacturerId = 0xFF,
   });
 
   final DateTime timestamp;

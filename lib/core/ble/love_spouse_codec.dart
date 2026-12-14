@@ -3,7 +3,7 @@ import 'dart:typed_data';
 /// Кодирование команд протокола LoveSpouse (ТЗ, раздел 5).
 ///
 /// Логический пейлоад — 11 байт: 8-байтовый префикс устройства + 3-байтовая
-/// команда. Android передаёт его как ManufacturerData (0xFFF0), iOS —
+/// команда. Android передаёт его как ManufacturerData (company 255), iOS —
 /// как шесть 16-битных Service UUID с XOR pre-whitening (ТЗ 5.3).
 class LoveSpouseCodec {
   LoveSpouseCodec._();

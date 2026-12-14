@@ -95,7 +95,7 @@ class _DebugPageState extends State<DebugPage> {
       await _gateway.broadcastCommand(
         prefixHex: prefix,
         commandHex: command,
-        manufacturerId: 0xFFF0,
+        manufacturerId: 0xFF,
         durationMs: duration,
       );
     } catch (_) {

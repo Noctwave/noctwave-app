@@ -118,7 +118,8 @@ class ZlmicroApi {
       localImagePath: pics.isEmpty ? null : pics,
       broadcastPrefixHex:
           airPrefix.isEmpty ? '6DB643CE97FE427C' : airPrefix,
-      manufacturerId: family?.manufacturerId ?? 0xFFF0,
+      // Company ID = 255 (0xFF) по декомпиляции 4.2.6, не 0xFFF0.
+      manufacturerId: KnownDevices.companyId,
       channels: channels,
       createdAt: DateTime.now().toUtc(),
     );
