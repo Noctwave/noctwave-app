@@ -1,31 +1,25 @@
 import 'dart:async';
 
-import 'package:material_ui/material_ui.dart';
 import 'package:flutter/services.dart';
+import 'package:material_ui/material_ui.dart';
 
-/// Оверлей «OLED-замок» (ТЗ 3.2.4).
-///
-/// Зачем он нужен: на iOS сворачивание приложения или блокировка экрана
-/// прерывает BLE-передачу (система переносит ServiceUUIDs в overflow area).
-/// Замок держит экран активным (wakelock), гасит всё лишнее до истинного
-/// чёрного и блокирует случайные касания — устройство продолжает работать,
-/// а телефон не светит в темноте.
-///
-/// Дизайн: минимализм. Только тусклые часы и едва заметная точка TX.
-/// Разблокировка — удержание в любом месте 1.5 с или свайп вправо.
+/// Keeps the app visible while the parent holds the screen awake.
+/// STOP stays accessible even when all other controls are blocked.
 class OledLockOverlay extends StatefulWidget {
   const OledLockOverlay({
     super.key,
     required this.modeLabel,
     required this.txActive,
+    required this.elapsed,
     required this.onUnlock,
-    required this.onVolumeStop,
+    required this.onStop,
   });
 
   final String modeLabel;
   final bool txActive;
+  final String elapsed;
   final VoidCallback onUnlock;
-  final Future<void> Function() onVolumeStop;
+  final Future<void> Function() onStop;
 
   @override
   State<OledLockOverlay> createState() => _OledLockOverlayState();
@@ -33,127 +27,234 @@ class OledLockOverlay extends StatefulWidget {
 
 class _OledLockOverlayState extends State<OledLockOverlay>
     with SingleTickerProviderStateMixin {
-  Timer? _clock;
-  DateTime _now = DateTime.now();
-  late final AnimationController _holdController;
+  late final AnimationController _hold;
+  int? _pointer;
 
   @override
   void initState() {
     super.initState();
-    _holdController = AnimationController(
-      vsync: this,
-      duration: const Duration(milliseconds: 1500),
-    )..addStatusListener((status) {
-        if (status == AnimationStatus.completed) {
-          widget.onUnlock();
-        }
-      });
-    _clock = Timer.periodic(const Duration(seconds: 30), (_) {
-      if (mounted) setState(() => _now = DateTime.now());
-    });
+    _hold =
+        AnimationController(
+          vsync: this,
+          duration: const Duration(milliseconds: 1200),
+        )..addStatusListener((status) {
+          if (status == AnimationStatus.completed && _pointer != null) {
+            _pointer = null;
+            widget.onUnlock();
+          }
+        });
     unawaited(
       SystemChrome.setEnabledSystemUIMode(SystemUiMode.immersiveSticky),
     );
   }
 
+  void _cancel() {
+    _pointer = null;
+    _hold.reset();
+  }
+
   @override
   void dispose() {
-    _clock?.cancel();
-    _holdController.dispose();
+    _hold.dispose();
     unawaited(SystemChrome.setEnabledSystemUIMode(SystemUiMode.edgeToEdge));
     super.dispose();
   }
 
-  String _clockText() {
-    final h = _now.hour.toString().padLeft(2, '0');
-    final m = _now.minute.toString().padLeft(2, '0');
-    return '$h:$m';
-  }
-
   @override
   Widget build(BuildContext context) {
-    // Весь экран — зона удержания для разблокировки.
-    return GestureDetector(
-      behavior: HitTestBehavior.opaque,
-      onLongPressStart: (_) => _holdController.forward(from: 0),
-      onLongPressEnd: (_) => _holdController.reverse(),
-      onLongPressCancel: () => _holdController.reverse(),
-      onHorizontalDragEnd: (details) {
-        if ((details.primaryVelocity ?? 0) > 300) widget.onUnlock();
-      },
-      child: ColoredBox(
-        color: const Color(0xFF000000),
-        child: Stack(
-          children: <Widget>[
-            // Тусклые часы по центру.
-            Center(
-              child: Column(
-                mainAxisSize: MainAxisSize.min,
-                children: <Widget>[
-                  Text(
-                    _clockText(),
-                    style: TextStyle(
-                      fontSize: 64,
-                      fontWeight: FontWeight.w100,
-                      color: Colors.white.withValues(alpha: 0.10),
-                      fontFeatures: const <FontFeature>[
-                        FontFeature.tabularFigures(),
+    const muted = Color(0xffbdbaca);
+    final tint = widget.txActive
+        ? const Color(0xff8de8cc)
+        : const Color(0xffc7bbff);
+    final compact = MediaQuery.sizeOf(context).height < 650;
+    return Material(
+      color: Colors.black,
+      child: SafeArea(
+        child: Column(
+          children: [
+            Expanded(
+              child: Center(
+                child: SingleChildScrollView(
+                  padding: const EdgeInsets.symmetric(
+                    horizontal: 28,
+                    vertical: 16,
+                  ),
+                  child: ConstrainedBox(
+                    constraints: const BoxConstraints(maxWidth: 340),
+                    child: Column(
+                      mainAxisSize: MainAxisSize.min,
+                      children: [
+                        const Text(
+                          'Касания заблокированы',
+                          textAlign: TextAlign.center,
+                          style: TextStyle(
+                            color: Colors.white,
+                            fontSize: 20,
+                            fontWeight: FontWeight.w600,
+                          ),
+                        ),
+                        const SizedBox(height: 8),
+                        const Text(
+                          'Экран не погаснет. Оставь приложение открытым.',
+                          textAlign: TextAlign.center,
+                          style: TextStyle(
+                            color: muted,
+                            fontSize: 14,
+                            height: 1.4,
+                          ),
+                        ),
+                        SizedBox(height: compact ? 14 : 36),
+                        Semantics(
+                          button: true,
+                          label: 'Разблокировать',
+                          onTap: widget.onUnlock,
+                          child: Listener(
+                            key: const ValueKey('unlock-hold'),
+                            behavior: HitTestBehavior.opaque,
+                            onPointerDown: (e) {
+                              if (_pointer != null) return;
+                              _pointer = e.pointer;
+                              _hold.forward(from: 0);
+                            },
+                            onPointerMove: (e) {
+                              if (e.pointer == _pointer &&
+                                  (e.localPosition - const Offset(62, 62))
+                                          .distance >
+                                      76) {
+                                _cancel();
+                              }
+                            },
+                            onPointerUp: (e) {
+                              if (e.pointer == _pointer) _cancel();
+                            },
+                            onPointerCancel: (e) {
+                              if (e.pointer == _pointer) _cancel();
+                            },
+                            child: SizedBox.square(
+                              dimension: 124,
+                              child: Stack(
+                                alignment: Alignment.center,
+                                children: [
+                                  AnimatedContainer(
+                                    duration: const Duration(milliseconds: 320),
+                                    width: 106,
+                                    height: 106,
+                                    decoration: BoxDecoration(
+                                      shape: BoxShape.circle,
+                                      gradient: RadialGradient(
+                                        colors: [
+                                          tint.withValues(alpha: .23),
+                                          tint.withValues(alpha: .055),
+                                        ],
+                                      ),
+                                      border: Border.all(
+                                        color: tint.withValues(alpha: .28),
+                                      ),
+                                    ),
+                                    child: Icon(
+                                      Icons.lock_outline_rounded,
+                                      size: 44,
+                                      color: tint,
+                                    ),
+                                  ),
+                                  Positioned.fill(
+                                    child: AnimatedBuilder(
+                                      animation: _hold,
+                                      builder: (_, _) =>
+                                          CircularProgressIndicator(
+                                            strokeCap: StrokeCap.round,
+                                            value: _hold.value,
+                                            color: tint,
+                                            backgroundColor: const Color(
+                                              0xff292632,
+                                            ),
+                                          ),
+                                    ),
+                                  ),
+                                ],
+                              ),
+                            ),
+                          ),
+                        ),
+                        const SizedBox(height: 14),
+                        const Text(
+                          'Удерживай замок для выхода',
+                          textAlign: TextAlign.center,
+                          style: TextStyle(color: muted),
+                        ),
+                        SizedBox(height: compact ? 16 : 40),
+                        Text(
+                          widget.modeLabel,
+                          style: const TextStyle(
+                            color: Colors.white,
+                            fontSize: 18,
+                            fontWeight: FontWeight.w600,
+                          ),
+                        ),
+                        Text(
+                          widget.elapsed,
+                          style: const TextStyle(
+                            color: Colors.white,
+                            fontSize: 42,
+                            fontWeight: FontWeight.w300,
+                            fontFeatures: [FontFeature.tabularFigures()],
+                          ),
+                        ),
+                        Semantics(
+                          liveRegion: true,
+                          child: Row(
+                            mainAxisAlignment: MainAxisAlignment.center,
+                            children: [
+                              Icon(
+                                widget.txActive
+                                    ? Icons.graphic_eq_rounded
+                                    : Icons.stop_circle_outlined,
+                                size: 18,
+                                color: tint,
+                              ),
+                              const SizedBox(width: 8),
+                              Flexible(
+                                child: Text(
+                                  widget.txActive
+                                      ? 'Идёт передача'
+                                      : 'Передача остановлена',
+                                  style: TextStyle(color: tint, fontSize: 15),
+                                ),
+                              ),
+                            ],
+                          ),
+                        ),
                       ],
                     ),
                   ),
-                  const SizedBox(height: 20),
-                  // Точка TX: едва заметна, загорается при отправке.
-                  AnimatedContainer(
-                    duration: const Duration(milliseconds: 200),
-                    width: 6,
-                    height: 6,
-                    decoration: BoxDecoration(
-                      shape: BoxShape.circle,
-                      color: widget.txActive
-                          ? const Color(0xFFF43F5E).withValues(alpha: 0.35)
-                          : Colors.white.withValues(alpha: 0.06),
-                    ),
-                  ),
-                ],
+                ),
               ),
             ),
-            // Прогресс удержания — тонкое кольцо вокруг часов, без текста.
-            Center(
-              child: AnimatedBuilder(
-                animation: _holdController,
-                builder: (context, _) {
-                  if (_holdController.value == 0) {
-                    return const SizedBox.shrink();
-                  }
-                  return SizedBox(
-                    width: 160,
-                    height: 160,
-                    child: CircularProgressIndicator(
-                      value: _holdController.value,
-                      strokeWidth: 1.5,
-                      color: Colors.white.withValues(alpha: 0.18),
-                      backgroundColor: Colors.transparent,
+            Padding(
+              padding: const EdgeInsets.fromLTRB(24, 8, 24, 20),
+              child: ConstrainedBox(
+                constraints: const BoxConstraints(maxWidth: 340),
+                child: SizedBox(
+                  width: double.infinity,
+                  child: FilledButton.icon(
+                    key: const ValueKey('locked-stop'),
+                    style: FilledButton.styleFrom(
+                      minimumSize: const Size(0, 56),
+                      backgroundColor: const Color(0xffb92345),
+                      foregroundColor: Colors.white,
                     ),
-                  );
-                },
-              ),
-            ),
-            // Подсказка внизу — видна только во время удержания.
-            Positioned(
-              left: 0,
-              right: 0,
-              bottom: 48,
-              child: AnimatedBuilder(
-                animation: _holdController,
-                builder: (context, _) => Opacity(
-                  opacity: _holdController.value > 0 ? 1 : 0,
-                  child: Text(
-                    'удерживайте для разблокировки',
-                    textAlign: TextAlign.center,
-                    style: TextStyle(
-                      fontSize: 12,
-                      color: Colors.white.withValues(alpha: 0.25),
-                      letterSpacing: 1,
+                    onPressed: () {
+                      _cancel();
+                      unawaited(widget.onStop());
+                    },
+                    icon: const Icon(Icons.stop_rounded, size: 28),
+                    label: const Text(
+                      'СТОП',
+                      style: TextStyle(
+                        fontWeight: FontWeight.bold,
+                        fontSize: 17,
+                        letterSpacing: 1,
+                      ),
                     ),
                   ),
                 ),

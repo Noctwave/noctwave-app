@@ -30,14 +30,15 @@ class _MicModeState extends State<MicMode> {
 
   @override
   void dispose() {
-    unawaited(_stop());
-    _recorder.dispose();
+    unawaited(_sub?.cancel());
+    unawaited(_recorder.dispose());
     super.dispose();
   }
 
   Future<void> _start() async {
     // Разрешение — строго по факту входа в режим (ТЗ 7.3).
     final granted = await _recorder.hasPermission();
+    if (!mounted) return;
     if (!granted) {
       if (mounted) setState(() => _permissionDenied = true);
       return;
@@ -49,7 +50,9 @@ class _MicModeState extends State<MicMode> {
         numChannels: 1,
       ),
     );
+    if (!mounted) return;
     _sub = stream.listen((bytes) {
+      if (!mounted) return;
       // PCM16 little-endian → нормализованные float -1..1.
       final samples = <double>[];
       final data = ByteData.sublistView(bytes);
@@ -78,6 +81,7 @@ class _MicModeState extends State<MicMode> {
       // Уже остановлен.
     }
     _analyser.reset();
+    if (!mounted) return;
     widget.onSample(0);
     if (mounted) setState(() => _active = false);
   }
@@ -103,8 +107,10 @@ class _MicModeState extends State<MicMode> {
             Icon(Icons.mic, color: Theme.of(context).colorScheme.primary),
             const SizedBox(width: 8),
             const Expanded(
-              child: Text('Микрофон (Ambient Sound)',
-                  style: TextStyle(fontWeight: FontWeight.w600)),
+              child: Text(
+                'Микрофон (Ambient Sound)',
+                style: TextStyle(fontWeight: FontWeight.w600),
+              ),
             ),
             Switch(
               value: _active,
@@ -118,15 +124,20 @@ class _MicModeState extends State<MicMode> {
           child: LinearProgressIndicator(
             value: _level,
             minHeight: 12,
-            backgroundColor: NoctwavePalette.outline,
+            backgroundColor: NoctwaveColors.of(context).outline,
             valueColor: AlwaysStoppedAnimation<Color>(
-              NoctwavePalette.accentForIntensity(_level, from: Theme.of(context).colorScheme.primary),
+              NoctwavePalette.accentForIntensity(
+                _level,
+                from: Theme.of(context).colorScheme.primary,
+              ),
             ),
           ),
         ),
         const SizedBox(height: 16),
-        Text('Noise Gate: ${_analyser.gateThresholdDb.round()} дБ',
-            style: const TextStyle(color: NoctwavePalette.textSecondary)),
+        Text(
+          'Noise Gate: ${_analyser.gateThresholdDb.round()} дБ',
+          style: TextStyle(color: NoctwaveColors.of(context).textSecondary),
+        ),
         Slider(
           value: _analyser.gateThresholdDb,
           min: -80,
@@ -140,11 +151,11 @@ class _MicModeState extends State<MicMode> {
           onChanged: (v) => setState(() => _analyser.agcEnabled = v),
         ),
         const SizedBox(height: 8),
-        const Text(
+        Text(
           'Аудио обрабатывается только в оперативной памяти: '
           'без записи на диск и без отправки в сеть.',
           style: TextStyle(
-            color: NoctwavePalette.textSecondary,
+            color: NoctwaveColors.of(context).textSecondary,
             fontSize: 12,
           ),
         ),

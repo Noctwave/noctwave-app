@@ -79,7 +79,9 @@ class PatternRecorder {
 
 /// Воспроизведение ритма (ТЗ 4.3): запуск, пауза, Loop, скорость 0.5x–2.0x.
 class PatternPlayer {
-  PatternPlayer({required this.onCommand});
+  PatternPlayer({required this.onCommand, this.onComplete});
+
+  final void Function()? onComplete;
 
   /// Колбэк отправки: (channelId, cmdHex) в момент воспроизведения.
   final void Function(String channelId, String cmdHex) onCommand;
@@ -126,6 +128,7 @@ class PatternPlayer {
         _lastTickMs = 0;
       } else {
         stop();
+        onComplete?.call();
       }
     }
   }

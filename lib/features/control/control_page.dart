@@ -2,12 +2,14 @@ import 'dart:async';
 
 import 'package:material_ui/material_ui.dart';
 import 'package:flutter/services.dart';
+import 'package:flutter/foundation.dart' show listEquals;
 
 import '../../core/ble/ble_advertiser.dart';
 import '../../core/ble/channel_mixer.dart';
 import '../../core/ble/logging_gateway.dart';
 import '../../core/ble/tx_log.dart';
 import '../../core/ble/tx_scheduler.dart';
+import '../../core/data/known_devices.dart';
 import '../../core/engine/pattern_engine.dart';
 import '../../core/models/device_profile.dart';
 import '../../core/storage/local_store.dart';
@@ -32,13 +34,15 @@ class ControlPage extends StatefulWidget {
     super.key,
     required this.device,
     this.store,
+    this.accelerometerEvents,
     BleAdvertiserGateway? gateway,
     TxLog? txLog,
-  })  : _injectedGateway = gateway,
-        _injectedTxLog = txLog;
+  }) : _injectedGateway = gateway,
+       _injectedTxLog = txLog;
 
   final DeviceProfile device;
   final LocalStore? store;
+  final Stream<(double, double, double)>? accelerometerEvents;
   final BleAdvertiserGateway? _injectedGateway;
   final TxLog? _injectedTxLog;
 
@@ -52,20 +56,13 @@ class _ControlPageState extends State<ControlPage> {
 
   late final TxLog _txLog = widget._injectedTxLog ?? TxLog();
 
-  late final BleAdvertiserGateway _gateway =
-      LoggingBleGateway(_rawGateway, _txLog);
+  late final BleAdvertiserGateway _gateway = LoggingBleGateway(
+    _rawGateway,
+    _txLog,
+  );
 
   late final AppSettings _settings =
       widget.store?.loadSettings() ?? const AppSettings();
-
-  late final TxScheduler _scheduler = TxScheduler(
-    gateway: _gateway,
-    config: TxSchedulerConfig(
-      burstDurationMs: _settings.burstDurationMs,
-      stopBurstDurationMs: _settings.stopBurstDurationMs,
-      minTxIntervalMs: _settings.minTxIntervalMs,
-    ),
-  );
 
   /// Непрерывная поканальная ротация: моторы не сбрасывают друг друга.
   late final ChannelMixer _mixer = ChannelMixer(
@@ -83,7 +80,6 @@ class _ControlPageState extends State<ControlPage> {
   int _channelIndex = 0;
   bool _txActive = false;
   bool _oledLock = false;
-  String? _lastCommandHex;
   DateTime? _sessionStart;
   Timer? _sessionTicker;
 
@@ -93,16 +89,30 @@ class _ControlPageState extends State<ControlPage> {
   /// Список режимов: базовые + опциональные по настройкам Профиля (ТЗ 2).
   /// Музыка и видео объединены в один режим «Медиа» — суть одна:
   /// локальный файл управляет устройством через анализ звука.
-  List<String> get _modes => <String>[
-        'Пульт',
-        'Жест',
-        'Ритмы',
-        'Автопилот',
-        'Сенсоры',
-        'Микрофон',
-        'Медиа',
-        if (_settings.kegelModule) 'Кегель',
-      ];
+  List<String> get _available => <String>[
+    'Пульт',
+    'Жест',
+    'Ритмы',
+    'Автопилот',
+    'Сенсоры',
+    'Микрофон',
+    'Медиа',
+    if (_settings.kegelModule) 'Кегель',
+  ];
+
+  late DeviceProfile _profile = widget.device;
+  late List<String> _order = {
+    ..._profile.modeOrder.where(_available.contains),
+    ..._available,
+  }.toList();
+  late Set<String> _hidden = _profile.hiddenModes.toSet();
+  List<String> get _modes {
+    final visible = _order.where((m) => !_hidden.contains(m)).toList();
+    return visible.isEmpty ? _order : visible;
+  }
+
+  int _generation = 0;
+  bool _leaving = false;
 
   /// Поток акселерометра для режима «Сенсоры» (sensors_plus).
   Stream<(double, double, double)>? _accelerometerEvents;
@@ -114,7 +124,7 @@ class _ControlPageState extends State<ControlPage> {
   );
 
   /// Шла ли передача в момент сворачивания.
-  bool _wasTransmitting = false;
+  bool _background = false;
 
   /// Тихий индикатор в шапке: передача прервана сворачиванием.
   bool _showBackgroundHint = false;
@@ -129,6 +139,7 @@ class _ControlPageState extends State<ControlPage> {
       }
     };
     _lifecycle.start();
+    if (_modes.first == 'Сенсоры') unawaited(_ensureSensors());
     for (final ch in widget.device.channels) {
       _mixer.registerStop(ch.id, ch.stopCmdHex);
     }
@@ -139,17 +150,23 @@ class _ControlPageState extends State<ControlPage> {
   /// останавливаем устройство, если передача шла. Вместо назойливого
   /// snackbar — тихий индикатор в шапке, который гаснет тапом.
   void _onAppBackground() {
-    _wasTransmitting = _lastCommandHex != null && _lastCommandHex != _channel?.stopCmdHex;
-    if (_wasTransmitting) {
+    if (_background || _leaving) return;
+    _background = true;
+    final wasTransmitting = _mixer.isRunning;
+    // Permission and file pickers also make the app inactive. Keep idle
+    // panels mounted so their pending selection can complete.
+    final mode = _modes[_modeIndex];
+    if (wasTransmitting ||
+        !const {'Пульт', 'Микрофон', 'Медиа'}.contains(mode)) {
       unawaited(_emergencyStop());
     }
-    if (!_oledLock && mounted) {
+    if (wasTransmitting && !_oledLock && mounted) {
       setState(() => _showBackgroundHint = true);
     }
   }
 
   void _onAppForeground() {
-    // Индикатор остаётся, пока пользователь его не скроет тапом.
+    _background = false;
   }
 
   /// Ленивая инициализация акселерометра: сенсор открывается только при
@@ -157,6 +174,10 @@ class _ControlPageState extends State<ControlPage> {
   Future<void> _ensureSensors() async {
     if (_sensorsProbed) return;
     _sensorsProbed = true;
+    if (widget.accelerometerEvents != null) {
+      setState(() => _accelerometerEvents = widget.accelerometerEvents);
+      return;
+    }
     try {
       await initSensors();
       _accelerometerEvents = sensorBridge?.accelerometerEvents;
@@ -180,7 +201,6 @@ class _ControlPageState extends State<ControlPage> {
     _systemControls.dispose();
     unawaited(_systemControls.setKeepScreenOn(false));
     unawaited(_mixer.dispose());
-    unawaited(_scheduler.dispose());
     super.dispose();
   }
 
@@ -215,6 +235,7 @@ class _ControlPageState extends State<ControlPage> {
   /// Пульт: команда только выбранного канала. Остальные каналы продолжают
   /// вещать свою прежнюю команду (микшер не сбрасывает их).
   Future<void> _sendCommand(String commandHex) async {
+    if (_leaving || !mounted) return;
     final channel = _channel;
     if (channel == null) return;
     _startSession();
@@ -224,13 +245,17 @@ class _ControlPageState extends State<ControlPage> {
     if (!mounted) return;
     setState(() {
       _txActive = true;
-      _lastCommandHex = commandHex;
     });
   }
 
   /// Не-пульт режимы (Жест/Автопилот/Сенсоры/Микрофон/Медиа/Кегель):
   /// один уровень u применяется СРАЗУ ко всем моторам.
   void _sendToAll(double u) {
+    if (_leaving || !mounted) return;
+    if (u <= 0) {
+      if (_mixer.isRunning) _stopOutput();
+      return;
+    }
     _startSession();
     for (final ch in widget.device.channels) {
       final cmd = TxScheduler.quantize(
@@ -248,29 +273,66 @@ class _ControlPageState extends State<ControlPage> {
 
   /// Команда конкретного канала из жеста (2D) или плеера ритмов.
   void _sendChannel(String channelId, String cmdHex) {
+    if (_leaving || !mounted) return;
     _startSession();
     _recorder.record(channelId, cmdHex);
     _channelCommands[channelId] = cmdHex;
-    _mixer.setCommand(channelId, cmdHex);
+    _mixer.setCommand(
+      channelId,
+      cmdHex,
+      intervalMs: _modes[_modeIndex] == 'Жест' || _modes[_modeIndex] == 'Ритмы'
+          ? 100
+          : null,
+    );
     if (!mounted) return;
     setState(() {
       _txActive = true;
-      _lastCommandHex = cmdHex;
     });
   }
 
-  /// Динамический уровень для одного канала (жест 2D).
-  void _sendDynamic(String channelId, double u) {
-    final channel = widget.device.channels
-        .where((c) => c.id == channelId)
-        .firstOrNull;
-    if (channel == null) return;
-    final cmd = TxScheduler.quantize(
-      u: u,
+  // The broadcast branch of DeviceDelimitFragment uses 11..19, then 20.
+  late final bool _standard =
+      widget.device.broadcastPrefixHex ==
+          KnownDevices.airPrefix(KnownDevices.rawWbMse) &&
+      widget.device.channels.length == 1 &&
+      listEquals(
+        widget.device.channels.first.intensityStepsHex,
+        KnownDevices.allSteps,
+      );
+
+  String _gestureCommand(GestureSample sample, int i) {
+    final channel = widget.device.channels[i];
+    if (_standard && !sample.xy) {
+      if (sample.gear < 10) return channel.intensityStepsHex[sample.gear];
+      return KnownDevices.airCommand(KnownDevices.rawWbMse, CommandBytes.other);
+    }
+    return TxScheduler.quantize(
+      u: sample.level(i),
       intensityStepsHex: channel.intensityStepsHex,
       stopCmdHex: channel.stopCmdHex,
     );
-    _sendChannel(channelId, cmd);
+  }
+
+  void _gestureSample(GestureSample sample) {
+    for (final (i, ch) in widget.device.channels.indexed) {
+      final cmd = _gestureCommand(sample, i);
+      if (_channelCommands[ch.id] != cmd) _sendChannel(ch.id, cmd);
+    }
+  }
+
+  void _stopOutput() {
+    for (final ch in widget.device.channels) {
+      _recorder.record(ch.id, ch.stopCmdHex);
+    }
+    _boost = null;
+    _channelCommands.clear();
+    unawaited(_mixer.stopAll());
+    setState(() {
+      _txActive = false;
+      _sessionTicker?.cancel();
+      _sessionTicker = null;
+      _sessionStart = null;
+    });
   }
 
   /// Команда из плеера ритмов: готовый HEX для канала.
@@ -292,7 +354,8 @@ class _ControlPageState extends State<ControlPage> {
   Future<void> _finishRecording() async {
     final pattern = _recorder.finish(
       id: 'rec-${DateTime.now().millisecondsSinceEpoch}',
-      name: 'Сессия ${DateTime.now().hour.toString().padLeft(2, '0')}:'
+      name:
+          'Сессия ${DateTime.now().hour.toString().padLeft(2, '0')}:'
           '${DateTime.now().minute.toString().padLeft(2, '0')}',
       deviceId: widget.device.id,
     );
@@ -313,7 +376,8 @@ class _ControlPageState extends State<ControlPage> {
             child: const Text('Отбросить'),
           ),
           FilledButton(
-            onPressed: () => Navigator.pop(dialogContext, controller.text.trim()),
+            onPressed: () =>
+                Navigator.pop(dialogContext, controller.text.trim()),
             child: const Text('Сохранить'),
           ),
         ],
@@ -325,7 +389,11 @@ class _ControlPageState extends State<ControlPage> {
     await store.savePatterns(all);
     if (!mounted) return;
     ScaffoldMessenger.of(context).showSnackBar(
-      SnackBar(content: Text('Ритм «$name» сохранён (${pattern.events.length} событий)')),
+      SnackBar(
+        content: Text(
+          'Ритм «$name» сохранён (${pattern.events.length} событий)',
+        ),
+      ),
     );
   }
 
@@ -333,23 +401,22 @@ class _ControlPageState extends State<ControlPage> {
   Future<void> _saveGestureToRhythms(List<GestureSample> samples) async {
     final store = widget.store;
     if (store == null || samples.isEmpty) return;
-    final channel = _channel;
-    if (channel == null) return;
     final events = <PatternEvent>[];
-    String? lastCmd;
-    for (final s in samples) {
-      final cmd = TxScheduler.quantize(
-        u: s.u1,
-        intensityStepsHex: channel.intensityStepsHex,
-        stopCmdHex: channel.stopCmdHex,
-      );
-      if (cmd == lastCmd) continue; // дедуп по квантованным ступеням
-      lastCmd = cmd;
-      events.add(PatternEvent(atMs: s.tMs, channelId: channel.id, cmdHex: cmd));
+    final last = <String, String>{};
+    for (final sample in samples) {
+      for (final (i, ch) in widget.device.channels.indexed) {
+        final cmd = _gestureCommand(sample, i);
+        if (last[ch.id] == cmd) continue;
+        last[ch.id] = cmd;
+        events.add(
+          PatternEvent(atMs: sample.tMs, channelId: ch.id, cmdHex: cmd),
+        );
+      }
     }
     final pattern = RecordedPattern(
       id: 'gesture-${DateTime.now().millisecondsSinceEpoch}',
-      name: 'Жест ${DateTime.now().hour.toString().padLeft(2, '0')}:'
+      name:
+          'Жест ${DateTime.now().hour.toString().padLeft(2, '0')}:'
           '${DateTime.now().minute.toString().padLeft(2, '0')}',
       deviceId: widget.device.id,
       durationMs: samples.last.tMs,
@@ -359,46 +426,57 @@ class _ControlPageState extends State<ControlPage> {
     await store.savePatterns(all);
     if (!mounted) return;
     ScaffoldMessenger.of(context).showSnackBar(
-      SnackBar(content: Text('Жест сохранён в «Ритмы» (${events.length} событий)')),
+      SnackBar(
+        content: Text('Жест сохранён в «Ритмы» (${events.length} событий)'),
+      ),
     );
   }
 
   Future<void> _emergencyStop() async {
     // Один тактильный импульс на СТОП (без двойной вибрации).
     _haptic(HapticFeedbackType.heavy);
-    _channelCommands.clear();
-    await _mixer.stopAll();
-    if (!mounted) return;
+    _boost = null;
+    for (final ch in widget.device.channels) {
+      _recorder.record(ch.id, ch.stopCmdHex);
+    }
+    // Invalidate callbacks synchronously, before awaiting any BLE operation.
     setState(() {
-      _txActive = true;
-      _lastCommandHex = _channel?.stopCmdHex;
+      _generation++;
+      _channelCommands.clear();
+      _txActive = false;
       _sessionStart = null;
       _sessionTicker?.cancel();
       _sessionTicker = null;
     });
-    Future<void>.delayed(const Duration(milliseconds: 700), () {
-      if (mounted) setState(() => _txActive = false);
-    });
+    await _mixer.stopAll();
   }
 
+  (DeviceChannel, String?)? _boost;
   Future<void> _holdBoostStart() async {
     final channel = _channel;
     if (channel == null) return;
+    _boost = (channel, _channelCommands[channel.id]);
     _haptic(HapticFeedbackType.medium);
-    _sendCommand(channel.intensityStepsHex.last);
+    await _sendCommand(channel.intensityStepsHex.last);
   }
 
   Future<void> _holdBoostRelease() async {
-    final channel = _channel;
-    if (channel == null) return;
-    _sendCommand(_channelCommands[channel.id] ?? channel.stopCmdHex);
+    final previous = _boost;
+    _boost = null;
+    if (previous == null || _leaving || !mounted) return;
+    final (channel, cmd) = previous;
+    if (cmd != null) {
+      _sendChannel(channel.id, cmd);
+    } else if (_channelCommands.length == 1) {
+      _stopOutput();
+    } else {
+      _recorder.record(channel.id, channel.stopCmdHex);
+      _mixer.stopChannel(channel.id);
+      setState(() => _channelCommands.remove(channel.id));
+    }
   }
 
-  /// Выход из управления: сразу закрываем экран, СТОП шлём в фоне.
-  void _exitControl() {
-    unawaited(_mixer.stopAll());
-    if (mounted) Navigator.of(context).pop();
-  }
+  void _exitControl() => Navigator.of(context).maybePop();
 
   void _toggleOledLock() {
     setState(() => _oledLock = !_oledLock);
@@ -409,51 +487,66 @@ class _ControlPageState extends State<ControlPage> {
   @override
   Widget build(BuildContext context) {
     return PopScope(
-      canPop: false,
+      canPop: !_oledLock,
       onPopInvokedWithResult: (didPop, result) {
-        if (didPop) return;
-        _exitControl();
+        if (!didPop) return;
+        _leaving = true;
+        if (_mixer.isRunning) unawaited(_mixer.stopAll());
       },
       child: Stack(
         children: <Widget>[
-          Scaffold(
-            appBar: AppBar(
-              leading: IconButton(
-                icon: const Icon(Icons.arrow_back),
-                onPressed: _exitControl,
+          ExcludeSemantics(
+            excluding: _oledLock,
+            child: IgnorePointer(
+              ignoring: _oledLock,
+              child: Scaffold(
+                appBar: AppBar(
+                  leading: IconButton(
+                    icon: const Icon(Icons.arrow_back),
+                    onPressed: _exitControl,
+                  ),
+                  title: Text(_profile.name),
+                  actions: <Widget>[
+                    IconButton(
+                      tooltip: 'Блокировка касаний',
+                      icon: const Icon(Icons.lock_outline_rounded),
+                      onPressed: _toggleOledLock,
+                    ),
+                    IconButton(
+                      tooltip: 'Устройство',
+                      icon: const Icon(Icons.settings_outlined),
+                      onPressed: _showDeviceMenu,
+                    ),
+                  ],
+                ),
+                body: Column(
+                  children: <Widget>[
+                    if (_showBackgroundHint) _backgroundHintBar(),
+                    _modeChips(),
+                    if (widget.device.channels.length > 1 &&
+                        _modes[_modeIndex] == 'Пульт')
+                      _channelTabs(),
+                    Expanded(
+                      child: KeyedSubtree(
+                        key: ValueKey(_generation),
+                        child: _buildModeBody(),
+                      ),
+                    ),
+                    _dock(),
+                  ],
+                ),
               ),
-              title: Text(widget.device.name),
-              actions: <Widget>[
-                IconButton(
-                  tooltip: 'OLED-замок — держит экран активным',
-                  icon: const Icon(Icons.dark_mode_outlined),
-                  onPressed: _toggleOledLock,
-                ),
-                IconButton(
-                  tooltip: 'Устройство',
-                  icon: const Icon(Icons.settings_outlined),
-                  onPressed: _showDeviceMenu,
-                ),
-              ],
-            ),
-            body: Column(
-              children: <Widget>[
-                if (_showBackgroundHint) _backgroundHintBar(),
-                _modeChips(),
-                if (widget.device.channels.length > 1) _channelTabs(),
-                Expanded(
-                  child: _buildModeBody(),
-                ),
-                _dock(),
-              ],
             ),
           ),
           if (_oledLock)
-            OledLockOverlay(
-              modeLabel: _modes[_modeIndex],
-              txActive: _txActive,
-              onUnlock: _toggleOledLock,
-              onVolumeStop: _emergencyStop,
+            Positioned.fill(
+              child: OledLockOverlay(
+                modeLabel: _modes[_modeIndex],
+                txActive: _txActive,
+                onUnlock: _toggleOledLock,
+                elapsed: _sessionTime(),
+                onStop: _emergencyStop,
+              ),
             ),
         ],
       ),
@@ -492,6 +585,7 @@ class _ControlPageState extends State<ControlPage> {
   /// удалить.
   void _showDeviceMenu() {
     showModalBottomSheet<void>(
+      isScrollControlled: true,
       context: context,
       backgroundColor: NoctwaveColors.of(context).surface,
       shape: const RoundedRectangleBorder(
@@ -502,6 +596,26 @@ class _ControlPageState extends State<ControlPage> {
           mainAxisSize: MainAxisSize.min,
           children: <Widget>[
             const SizedBox(height: 12),
+            ListTile(
+              leading: const Icon(Icons.tune),
+              title: const Text('Настроить режимы'),
+              onTap: () {
+                Navigator.pop(sheetContext);
+                _editModes();
+              },
+            ),
+            if (widget.store != null &&
+                _profile.broadcastPrefixHex ==
+                    KnownDevices.airPrefix(KnownDevices.rawWbMse))
+              ListTile(
+                leading: const Icon(Icons.graphic_eq),
+                title: const Text('Схема команд'),
+                subtitle: const Text('Проверить каналы на отдельной копии'),
+                onTap: () {
+                  Navigator.pop(sheetContext);
+                  _copyChannels();
+                },
+              ),
             ListTile(
               leading: const Icon(Icons.drive_file_rename_outline),
               title: const Text('Переименовать'),
@@ -519,7 +633,10 @@ class _ControlPageState extends State<ControlPage> {
               },
             ),
             ListTile(
-              leading: const Icon(Icons.delete_outline, color: NoctwavePalette.stop),
+              leading: const Icon(
+                Icons.delete_outline,
+                color: NoctwavePalette.stop,
+              ),
               title: const Text('Удалить устройство'),
               onTap: () {
                 Navigator.pop(sheetContext);
@@ -533,10 +650,151 @@ class _ControlPageState extends State<ControlPage> {
     );
   }
 
+  Future<void> _copyChannels() async {
+    final dual = KnownDevices.dualMotor().channels;
+    final options = {
+      'Общий · 11–19': KnownDevices.singleMotor().channels,
+      'Толчки · 31–39': [dual.first],
+      'Вибрация · 41–49': [dual.last],
+      'Оба канала': dual,
+    };
+    final name = await showModalBottomSheet<String>(
+      context: context,
+      builder: (ctx) => SafeArea(
+        child: Column(
+          mainAxisSize: MainAxisSize.min,
+          children: [
+            const ListTile(
+              title: Text('Создать копию устройства'),
+              subtitle: Text(
+                'Выбери набор команд. Число каналов не определяет число моторов.',
+              ),
+            ),
+            for (final label in options.keys)
+              ListTile(
+                title: Text(label),
+                onTap: () => Navigator.pop(ctx, label),
+              ),
+          ],
+        ),
+      ),
+    );
+    if (name == null || !mounted) return;
+    final store = widget.store!;
+    final copy = DeviceProfile.fromJson(
+      _profile.toJson()
+        ..['id'] = 'channels-${DateTime.now().microsecondsSinceEpoch}'
+        ..['name'] = '${_profile.name} · $name'
+        ..['channels'] = options[name]!.map((c) => c.toJson()).toList(),
+    );
+    await store.saveDevices(store.loadDevices()..add(copy));
+    if (mounted) _exitControl();
+  }
+
+  Future<void> _editModes() async {
+    final order = [..._order];
+    final hidden = {..._hidden};
+    if (order.every(hidden.contains)) hidden.remove(order.first);
+    final apply = await showModalBottomSheet<bool>(
+      context: context,
+      isScrollControlled: true,
+      useSafeArea: true,
+      showDragHandle: true,
+      builder: (ctx) => StatefulBuilder(
+        builder: (ctx, update) => SafeArea(
+          child: SizedBox(
+            height: MediaQuery.sizeOf(ctx).height * .73,
+            child: Column(
+              children: [
+                ListTile(
+                  title: const Text('Режимы устройства'),
+                  trailing: TextButton(
+                    onPressed: () => update(() {
+                      order
+                        ..clear()
+                        ..addAll(_available);
+                      hidden.clear();
+                    }),
+                    child: const Text('Сбросить'),
+                  ),
+                ),
+                Expanded(
+                  child: ReorderableListView.builder(
+                    buildDefaultDragHandles: false,
+                    itemCount: order.length,
+                    onReorderItem: (from, to) =>
+                        update(() => order.insert(to, order.removeAt(from))),
+                    itemBuilder: (ctx, i) {
+                      final mode = order[i];
+                      final visible = !hidden.contains(mode);
+                      return ListTile(
+                        key: ValueKey(mode),
+                        title: Text(mode),
+                        leading: ReorderableDragStartListener(
+                          index: i,
+                          child: const Padding(
+                            padding: EdgeInsets.all(10),
+                            child: Icon(Icons.drag_handle),
+                          ),
+                        ),
+                        trailing: Switch(
+                          value: visible,
+                          onChanged:
+                              visible &&
+                                  order
+                                          .where((m) => !hidden.contains(m))
+                                          .length ==
+                                      1
+                              ? null
+                              : (v) => update(() {
+                                  if (v) {
+                                    hidden.remove(mode);
+                                  } else {
+                                    hidden.add(mode);
+                                  }
+                                }),
+                        ),
+                      );
+                    },
+                  ),
+                ),
+                FilledButton(
+                  onPressed: () => Navigator.pop(ctx, true),
+                  child: const Text('Готово'),
+                ),
+              ],
+            ),
+          ),
+        ),
+      ),
+    );
+    if (apply != true || !mounted) return;
+    final current = _modes[_modeIndex];
+    if (hidden.contains(current) && _mixer.isRunning) _stopOutput();
+    setState(() {
+      _order = order;
+      _hidden = hidden;
+      _modeIndex = hidden.contains(current) ? 0 : _modes.indexOf(current);
+      _profile = DeviceProfile.fromJson(
+        _profile.toJson()
+          ..['modeOrder'] = order
+          ..['hiddenModes'] = hidden.toList(),
+      );
+    });
+    if (_modes[_modeIndex] == 'Сенсоры') unawaited(_ensureSensors());
+    final store = widget.store;
+    if (store == null) return;
+    final devices = store.loadDevices();
+    final index = devices.indexWhere((d) => d.id == _profile.id);
+    if (index < 0) return;
+    devices[index] = _profile;
+    await store.saveDevices(devices);
+  }
+
   Future<void> _renameDevice() async {
     final store = widget.store;
     if (store == null) return;
-    final controller = TextEditingController(text: widget.device.name);
+    final controller = TextEditingController(text: _profile.name);
     final name = await showDialog<String>(
       context: context,
       builder: (dialogContext) => AlertDialog(
@@ -548,7 +806,8 @@ class _ControlPageState extends State<ControlPage> {
             child: const Text('Отмена'),
           ),
           FilledButton(
-            onPressed: () => Navigator.pop(dialogContext, controller.text.trim()),
+            onPressed: () =>
+                Navigator.pop(dialogContext, controller.text.trim()),
             child: const Text('Сохранить'),
           ),
         ],
@@ -562,24 +821,23 @@ class _ControlPageState extends State<ControlPage> {
     devices[idx] = DeviceProfile.fromJson(json);
     await store.saveDevices(devices);
     if (!mounted) return;
-    setState(() {});
-    ScaffoldMessenger.of(context).showSnackBar(
-      SnackBar(content: Text('Переименовано в «$name»')),
-    );
+    setState(() => _profile = devices[idx]);
+    ScaffoldMessenger.of(context)
+        .showSnackBar(SnackBar(content: Text('Переименовано в «$name»')));
   }
 
   Future<void> _duplicateDevice() async {
     final store = widget.store;
     if (store == null) return;
-    final json = widget.device.toJson()
-      ..['id'] = 'copy-${widget.device.id}-${DateTime.now().millisecondsSinceEpoch}'
-      ..['name'] = '${widget.device.name} (копия)';
+    final json = _profile.toJson()
+      ..['id'] =
+          'copy-${widget.device.id}-${DateTime.now().millisecondsSinceEpoch}'
+      ..['name'] = '${_profile.name} (копия)';
     final devices = store.loadDevices()..add(DeviceProfile.fromJson(json));
     await store.saveDevices(devices);
     if (!mounted) return;
-    ScaffoldMessenger.of(context).showSnackBar(
-      const SnackBar(content: Text('Копия создана')),
-    );
+    ScaffoldMessenger.of(context)
+        .showSnackBar(const SnackBar(content: Text('Копия создана')));
   }
 
   Future<void> _deleteDevice() async {
@@ -595,7 +853,9 @@ class _ControlPageState extends State<ControlPage> {
             child: const Text('Отмена'),
           ),
           FilledButton(
-            style: FilledButton.styleFrom(backgroundColor: NoctwavePalette.stop),
+            style: FilledButton.styleFrom(
+              backgroundColor: NoctwavePalette.stop,
+            ),
             onPressed: () => Navigator.pop(dialogContext, true),
             child: const Text('Удалить'),
           ),
@@ -603,8 +863,10 @@ class _ControlPageState extends State<ControlPage> {
       ),
     );
     if (confirmed != true) return;
-    final devices =
-        store.loadDevices().where((d) => d.id != widget.device.id).toList();
+    final devices = store
+        .loadDevices()
+        .where((d) => d.id != widget.device.id)
+        .toList();
     await store.saveDevices(devices);
     if (!mounted) return;
     await _emergencyStop();
@@ -615,17 +877,28 @@ class _ControlPageState extends State<ControlPage> {
   Widget _buildModeBody() {
     final modeName = _modeIndex < _modes.length ? _modes[_modeIndex] : '';
     // Не-пульт режимы управляют всеми моторами сразу.
-    void sendU(double u) => _sendToAll(u);
+    final generation = _generation;
+    bool active() =>
+        mounted &&
+        !_leaving &&
+        !_background &&
+        generation == _generation &&
+        modeName == _modes[_modeIndex];
+    void sendU(double u) {
+      if (active()) _sendToAll(u);
+    }
 
     switch (modeName) {
       case 'Пульт':
         return _remoteMode();
       case 'Жест':
         return GestureMode(
-          device: widget.device,
-          onCommand: (channelId, u) => _sendDynamic(channelId, u),
-          onAll: (u) => _sendToAll(u),
-          onSaveToRhythms: (samples) => unawaited(_saveGestureToRhythms(samples)),
+          dual: widget.device.channels.length == 2,
+          onSample: (sample) {
+            if (active()) _gestureSample(sample);
+          },
+          onStop: _stopOutput,
+          onSave: (samples) => unawaited(_saveGestureToRhythms(samples)),
         );
       case 'Ритмы':
         return widget.store == null
@@ -633,8 +906,10 @@ class _ControlPageState extends State<ControlPage> {
             : RhythmsMode(
                 device: widget.device,
                 store: widget.store!,
-                onCommand: (channelId, cmdHex) =>
-                    _sendPatternCommand(channelId, cmdHex),
+                onStop: _stopOutput,
+                onCommand: (channelId, cmdHex) {
+                  if (active()) _sendPatternCommand(channelId, cmdHex);
+                },
               );
       case 'Автопилот':
         return AutopilotMode(onSample: sendU);
@@ -644,6 +919,7 @@ class _ControlPageState extends State<ControlPage> {
             : SensorsMode(
                 onSample: sendU,
                 accelerometerEvents: _accelerometerEvents!,
+                onLock: _toggleOledLock,
               );
       case 'Микрофон':
         return MicMode(onSample: sendU);
@@ -656,19 +932,48 @@ class _ControlPageState extends State<ControlPage> {
     }
   }
 
+  static const _modeIcons = {
+    'Пульт': Icons.grid_view_rounded,
+    'Жест': Icons.gesture_rounded,
+    'Ритмы': Icons.graphic_eq_rounded,
+    'Автопилот': Icons.auto_awesome_rounded,
+    'Сенсоры': Icons.vibration_rounded,
+    'Микрофон': Icons.mic_none_rounded,
+    'Медиа': Icons.play_circle_outline_rounded,
+    'Кегель': Icons.timer_outlined,
+  };
+
   Widget _modeChips() {
+    final accent = Theme.of(context).colorScheme.primary;
     return SizedBox(
-      height: 52,
+      height: 60,
       child: ListView.separated(
         scrollDirection: Axis.horizontal,
         padding: const EdgeInsets.symmetric(horizontal: 16, vertical: 8),
         itemCount: _modes.length,
         separatorBuilder: (context, index) => const SizedBox(width: 8),
         itemBuilder: (context, i) => ChoiceChip(
+          showCheckmark: false,
+          shape: const StadiumBorder(),
+          selectedColor: accent.withValues(alpha: .18),
+          side: BorderSide(
+            color: _modeIndex == i
+                ? accent.withValues(alpha: .55)
+                : NoctwaveColors.of(context).outline,
+          ),
+          avatar: Icon(
+            _modeIcons[_modes[i]],
+            size: 17,
+            color: _modeIndex == i
+                ? accent
+                : NoctwaveColors.of(context).textSecondary,
+          ),
           label: Text(_modes[i]),
           selected: _modeIndex == i,
           onSelected: (_) {
             _haptic(HapticFeedbackType.light);
+            if (i == _modeIndex) return;
+            if (_mixer.isRunning) _stopOutput();
             setState(() => _modeIndex = i);
             if (_modes[i] == 'Сенсоры') unawaited(_ensureSensors());
           },
@@ -680,7 +985,7 @@ class _ControlPageState extends State<ControlPage> {
   Widget _channelTabs() {
     return Padding(
       padding: const EdgeInsets.symmetric(horizontal: 16),
-      child: Row(
+      child: Wrap(
         children: <Widget>[
           for (var i = 0; i < widget.device.channels.length; i++) ...<Widget>[
             ChoiceChip(
@@ -782,11 +1087,16 @@ class _ControlPageState extends State<ControlPage> {
       child: Column(
         mainAxisAlignment: MainAxisAlignment.center,
         children: <Widget>[
-          Icon(Icons.construction_outlined,
-              size: 48, color: NoctwaveColors.of(context).textSecondary),
+          Icon(
+            Icons.construction_outlined,
+            size: 48,
+            color: NoctwaveColors.of(context).textSecondary,
+          ),
           const SizedBox(height: 12),
-          Text('Режим «$mode» недоступен',
-              style: TextStyle(color: NoctwaveColors.of(context).textSecondary)),
+          Text(
+            'Режим «$mode» недоступен',
+            style: TextStyle(color: NoctwaveColors.of(context).textSecondary),
+          ),
         ],
       ),
     );
@@ -794,11 +1104,15 @@ class _ControlPageState extends State<ControlPage> {
 
   /// Закреплённый нижний док (ТЗ 3.2.3): TX · REC · СТОП.
   Widget _dock() {
+    final colors = NoctwaveColors.of(context);
+    final compact =
+        MediaQuery.sizeOf(context).width < 390 ||
+        MediaQuery.textScalerOf(context).scale(14) > 17;
     return Container(
       padding: const EdgeInsets.fromLTRB(16, 10, 16, 16),
-      decoration: const BoxDecoration(
-        color: NoctwavePalette.surface,
-        border: Border(top: BorderSide(color: NoctwavePalette.outline)),
+      decoration: BoxDecoration(
+        color: colors.surface,
+        border: Border(top: BorderSide(color: colors.outline)),
       ),
       child: SafeArea(
         top: false,
@@ -817,7 +1131,7 @@ class _ControlPageState extends State<ControlPage> {
                         shape: BoxShape.circle,
                         color: _txActive
                             ? NoctwavePalette.accentHigh
-                            : NoctwavePalette.textSecondary.withValues(alpha: 0.4),
+                            : colors.textSecondary.withValues(alpha: 0.4),
                       ),
                     ),
                     const SizedBox(width: 6),
@@ -826,7 +1140,7 @@ class _ControlPageState extends State<ControlPage> {
                       style: TextStyle(
                         color: _txActive
                             ? NoctwavePalette.accentHigh
-                            : NoctwavePalette.textSecondary,
+                            : colors.textSecondary,
                         fontWeight: FontWeight.w600,
                       ),
                     ),
@@ -835,9 +1149,9 @@ class _ControlPageState extends State<ControlPage> {
                 const SizedBox(height: 4),
                 Text(
                   _sessionTime(),
-                  style: const TextStyle(
+                  style: TextStyle(
                     fontSize: 12,
-                    color: NoctwavePalette.textSecondary,
+                    color: colors.textSecondary,
                     fontFeatures: <FontFeature>[FontFeature.tabularFigures()],
                   ),
                 ),
@@ -846,13 +1160,15 @@ class _ControlPageState extends State<ControlPage> {
             const Spacer(),
             FilledButton.icon(
               style: FilledButton.styleFrom(
+                foregroundColor: colors.textPrimary,
+                padding: compact
+                    ? const EdgeInsets.symmetric(horizontal: 10)
+                    : null,
                 backgroundColor: _recording
                     ? NoctwavePalette.stop.withValues(alpha: 0.2)
-                    : NoctwavePalette.surface,
+                    : colors.surface,
                 side: BorderSide(
-                  color: _recording
-                      ? NoctwavePalette.stop
-                      : NoctwavePalette.outline,
+                  color: _recording ? NoctwavePalette.stop : colors.outline,
                 ),
               ),
               icon: Icon(
@@ -860,15 +1176,16 @@ class _ControlPageState extends State<ControlPage> {
                 color: NoctwavePalette.stop,
                 size: 16,
               ),
-              label: Text(_recording ? 'STOP REC' : 'REC'),
+              label: Text(_recording && !compact ? 'STOP REC' : 'REC'),
               onPressed: _toggleRecording,
             ),
             const SizedBox(width: 12),
             FilledButton.icon(
               style: FilledButton.styleFrom(
                 backgroundColor: NoctwavePalette.stop,
-                padding: const EdgeInsets.symmetric(
-                  horizontal: 28, vertical: 16,
+                padding: EdgeInsets.symmetric(
+                  horizontal: compact ? 10 : 28,
+                  vertical: 16,
                 ),
               ),
               icon: const Icon(Icons.stop),
@@ -913,12 +1230,23 @@ class _ModeTile extends StatelessWidget {
     final colors = NoctwaveColors.of(context);
     return GestureDetector(
       onLongPressStart: onHoldStart == null ? null : (_) => onHoldStart!(),
+      onLongPressCancel: onHoldEnd,
       onLongPressEnd: onHoldEnd == null ? null : (_) => onHoldEnd!(),
       child: AnimatedContainer(
         duration: const Duration(milliseconds: 200),
         decoration: BoxDecoration(
-          color: colors.surface,
-          borderRadius: BorderRadius.circular(16),
+          gradient: LinearGradient(
+            begin: Alignment.topLeft,
+            end: Alignment.bottomRight,
+            colors: [
+              Color.alphaBlend(
+                accent.withValues(alpha: active ? .29 : .09),
+                colors.surface,
+              ),
+              colors.surface,
+            ],
+          ),
+          borderRadius: BorderRadius.circular(22),
           border: Border.all(
             color: active ? accent : colors.outline,
             width: active ? 1.5 : 1,
@@ -936,16 +1264,33 @@ class _ModeTile extends StatelessWidget {
           color: Colors.transparent,
           child: InkWell(
             onTap: onTap,
-            borderRadius: BorderRadius.circular(16),
+            borderRadius: BorderRadius.circular(22),
             child: Padding(
               padding: const EdgeInsets.all(10),
               child: Column(
                 mainAxisAlignment: MainAxisAlignment.center,
                 children: <Widget>[
-                  Icon(icon,
-                      size: 30,
-                      color: active ? accent : colors.textPrimary),
-                  const SizedBox(height: 6),
+                  Flexible(
+                    child: AnimatedContainer(
+                      duration: const Duration(milliseconds: 240),
+                      width: 44,
+                      height: 44,
+                      decoration: BoxDecoration(
+                        shape: BoxShape.circle,
+                        color: active ? accent : accent.withValues(alpha: .13),
+                      ),
+                      child: Icon(
+                        icon,
+                        size: 25,
+                        color: active
+                            ? (accent.computeLuminance() > .4
+                                  ? Colors.black
+                                  : Colors.white)
+                            : Color.lerp(accent, colors.textPrimary, .24),
+                      ),
+                    ),
+                  ),
+                  const SizedBox(height: 7),
                   Text(
                     label,
                     maxLines: 1,

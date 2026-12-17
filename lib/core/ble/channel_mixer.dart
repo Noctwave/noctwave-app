@@ -43,6 +43,8 @@ class ChannelMixer {
   Timer? _timer;
   int _cursor = 0;
   bool _sending = false;
+  int _stopEpoch = 0;
+  bool _stopping = false;
   String _lastPayloadHex = '';
   int _lastPayloadAt = 0;
 
@@ -54,9 +56,9 @@ class ChannelMixer {
   }
 
   /// Устанавливает команду канала и запускает непрерывное вещание.
-  void setCommand(String channelId, String cmdHex) {
+  void setCommand(String channelId, String cmdHex, {int? intervalMs}) {
     _active[channelId] = cmdHex;
-    _ensureRunning();
+    _ensureRunning(intervalMs ?? tickMs);
   }
 
   /// Останавливает канал: шлёт его стоп и убирает из ротации.
@@ -64,12 +66,14 @@ class ChannelMixer {
     final stop = _stopCmd[channelId];
     _active.remove(channelId);
     if (stop != null) {
-      unawaited(_gateway.broadcastStop(
-        prefixHex: _prefixHex,
-        stopHex: stop,
-        manufacturerId: _manufacturerId,
-        durationMs: 700,
-      ));
+      unawaited(
+        _gateway.broadcastStop(
+          prefixHex: _prefixHex,
+          stopHex: stop,
+          manufacturerId: _manufacturerId,
+          durationMs: 700,
+        ),
+      );
     }
     if (_active.isEmpty) _stopTimer();
   }
@@ -77,21 +81,34 @@ class ChannelMixer {
   /// Полный СТОП: все каналы стоп, ротация остановлена.
   Future<void> stopAll() async {
     _stopTimer();
-    final stops = _stopCmd.values.toSet();
+    _lastPayloadHex = '';
+    final stops = _stopCmd.values.toSet().toList();
     _active.clear();
-    for (final stop in stops) {
-      await _gateway.broadcastStop(
-        prefixHex: _prefixHex,
-        stopHex: stop,
-        manufacturerId: _manufacturerId,
-        durationMs: 700,
-      );
+    final epoch = ++_stopEpoch;
+    _stopping = true;
+    try {
+      for (final (index, stop) in stops.indexed) {
+        // Both native advertisers replace the previous payload. Allow at
+        // least one BALANCED advertising interval before the next stop.
+        if (index > 0) {
+          await Future<void>.delayed(const Duration(milliseconds: 300));
+        }
+        if (epoch != _stopEpoch) return;
+        await _gateway.broadcastStop(
+          prefixHex: _prefixHex,
+          stopHex: stop,
+          manufacturerId: _manufacturerId,
+          durationMs: 700,
+        );
+      }
+    } finally {
+      if (epoch == _stopEpoch) _stopping = false;
     }
   }
 
-  void _ensureRunning() {
+  void _ensureRunning(int intervalMs) {
     if (_timer != null) return;
-    _timer = Timer.periodic(Duration(milliseconds: tickMs), (_) => _tick());
+    _timer = Timer.periodic(Duration(milliseconds: intervalMs), (_) => _tick());
     _tick();
   }
 
@@ -102,7 +119,7 @@ class ChannelMixer {
   }
 
   Future<void> _tick() async {
-    if (_sending || _active.isEmpty) return;
+    if (_stopping || _sending || _active.isEmpty) return;
     _sending = true;
     try {
       final ids = _active.keys.toList();

@@ -1,3 +1,12 @@
+import 'dart:async';
+import 'dart:typed_data';
+
+import 'package:noctwave_app/core/data/known_devices.dart';
+import 'package:noctwave_app/core/network/zlmicro_api.dart';
+import 'package:noctwave_app/core/storage/local_store.dart';
+import 'package:noctwave_app/features/control/gesture_mode.dart';
+import 'package:noctwave_app/features/devices/device_avatar.dart';
+import 'package:shared_preferences/shared_preferences.dart';
 import 'package:material_ui/material_ui.dart';
 import 'package:flutter_test/flutter_test.dart';
 import 'package:noctwave_app/core/ble/ble_advertiser.dart';
@@ -24,11 +33,291 @@ void main() {
     ],
   );
 
-  testWidgets('Экран управления рисует док TX · REC · СТОП и плитки режимов',
-      (WidgetTester tester) async {
+  testWidgets('СТОП отключает сенсор до явного включения', (tester) async {
+    final source = StreamController<(double, double, double)>.broadcast();
+    addTearDown(source.close);
+    final gateway = _NoopGateway();
+    final device = DeviceProfile.fromJson(
+      demoDevice.toJson()..['modeOrder'] = ['Сенсоры'],
+    );
+    await tester.pumpWidget(
+      MaterialApp(
+        home: ControlPage(
+          device: device,
+          gateway: gateway,
+          accelerometerEvents: source.stream,
+        ),
+      ),
+    );
+    expect(source.hasListener, isFalse);
+    await tester.tap(find.byType(Switch));
+    await tester.pump();
+    source.add((0, 0, 9.8));
+    source.add((0, 0, 30));
+    await tester.pump(const Duration(milliseconds: 400));
+    expect(gateway.commands, isNotEmpty);
+    await tester.tap(find.text('СТОП'));
+    source.add((0, 0, 40));
+    await tester.pump();
+    expect(source.hasListener, isFalse);
+    final count = gateway.commands.length;
+    source.add((0, 0, 80));
+    await tester.pump(const Duration(seconds: 3));
+    expect(gateway.commands.length, count);
+    expect(tester.widget<Switch>(find.byType(Switch)).value, isFalse);
+    await tester.tap(find.byType(Switch));
+    await tester.pump();
+    expect(source.hasListener, isTrue);
+    await tester.pumpWidget(const SizedBox());
+  });
+
+  testWidgets('Замок держит автопилот, СТОП прекращает его до нового запуска', (
+    tester,
+  ) async {
+    tester.view.physicalSize = const Size(320, 568);
+    tester.view.devicePixelRatio = 1;
+    addTearDown(tester.view.reset);
+    final device = DeviceProfile.fromJson(
+      demoDevice.toJson()..['modeOrder'] = ['Автопилот'],
+    );
     final gateway = _NoopGateway();
     await tester.pumpWidget(
-      MaterialApp(home: ControlPage(device: demoDevice, gateway: gateway)),
+      MaterialApp(
+        home: ControlPage(device: device, gateway: gateway),
+      ),
+    );
+    await tester.ensureVisible(find.text('Запустить автопилот'));
+    await tester.pump();
+    await tester.tap(find.text('Запустить автопилот'));
+    await tester.pump(const Duration(milliseconds: 650));
+    expect(gateway.commands, isNotEmpty);
+    await tester.tap(find.byTooltip('Блокировка касаний'));
+    await tester.pump();
+    expect(find.text('Идёт передача'), findsOneWidget);
+    await tester.tap(find.byKey(const ValueKey('locked-stop')));
+    await tester.pump();
+    expect(find.text('Передача остановлена'), findsOneWidget);
+    final count = gateway.commands.length;
+    await tester.pump(const Duration(seconds: 4));
+    expect(gateway.commands.length, count);
+    final hold = find.byKey(const ValueKey('unlock-hold'));
+    await tester.tap(hold);
+    await tester.pump();
+    expect(hold, findsOneWidget);
+    final finger = await tester.startGesture(tester.getCenter(hold));
+    await tester.pump();
+    await tester.pump(const Duration(milliseconds: 1300));
+    await finger.up();
+    await tester.pumpAndSettle();
+    expect(hold, findsNothing);
+    expect(find.text('Запустить автопилот'), findsOneWidget);
+    expect(gateway.commands.length, count);
+  });
+
+  testWidgets('Максимум при отпускании возвращает прежнюю команду', (
+    tester,
+  ) async {
+    final gateway = _NoopGateway();
+    await tester.pumpWidget(
+      MaterialApp(
+        home: ControlPage(device: demoDevice, gateway: gateway),
+      ),
+    );
+    await tester.tap(find.text('Режим 1'));
+    await tester.ensureVisible(find.text('Максимум'));
+    await tester.pump();
+    final finger = await tester.startGesture(
+      tester.getCenter(find.text('Максимум')),
+    );
+    await tester.pump(const Duration(milliseconds: 850));
+    expect(gateway.commands.last, 'E68E4F');
+    await finger.up();
+    await tester.pump(const Duration(milliseconds: 300));
+    expect(gateway.commands.last, 'F41D7C');
+    await tester.pumpWidget(const SizedBox());
+  });
+
+  testWidgets(
+    'Жест двух каналов помещается на узком экране и сохраняет обе команды',
+    (tester) async {
+      tester.view.physicalSize = const Size(320, 568);
+      tester.view.devicePixelRatio = 1;
+      addTearDown(tester.view.reset);
+      SharedPreferences.setMockInitialValues({});
+      final store = await LocalStore.open();
+      final device = DeviceProfile.fromJson(
+        demoDevice.toJson()
+          ..['channels'] = KnownDevices.dualMotor().channels
+              .map((c) => c.toJson())
+              .toList()
+          ..['modeOrder'] = ['Жест'],
+      );
+      await tester.pumpWidget(
+        MaterialApp(
+          home: ControlPage(
+            device: device,
+            store: store,
+            gateway: _NoopGateway(),
+          ),
+        ),
+      );
+      await tester.tap(find.byKey(const ValueKey('gesture-pad')));
+      await tester.pump();
+      await tester.tap(find.byTooltip('Сохранить в ритмы'));
+      await tester.pumpAndSettle();
+      final saved = store.loadPatterns().single;
+      for (final ch in device.channels) {
+        final events = saved.events.where((e) => e.channelId == ch.id);
+        expect(events.first.cmdHex, ch.intensityStepsHex[1]);
+        expect(events.last.cmdHex, ch.stopCmdHex);
+      }
+    },
+  );
+
+  test('Радиус даёт десять ступеней независимо от направления', () {
+    const size = Size(200, 400);
+    for (var i = 0; i < 10; i++) {
+      expect(radialGear(Offset(100 + i * 10, 200), size), i + 1);
+      expect(radialGear(Offset(100, 200 - i * 10), size), i + 1);
+    }
+    expect(radialGear(Offset.zero, size), 10);
+  });
+
+  test('Фото из списка и белый фон вокруг замкнутого контура', () {
+    expect(
+      ZlmicroApi.productImageUrl('["", "/images/item.png"]'),
+      'https://image.zlmicro.com/images/item.png',
+    );
+    expect(ZlmicroApi.productImageUrl('file:///private'), isNull);
+    final pixels = Uint8List.fromList([
+      for (var i = 0; i < 25; i++)
+        if ([7, 11, 13, 17].contains(i)) ...[
+          0,
+          0,
+          0,
+          255,
+        ] else ...[
+          255,
+          255,
+          255,
+          255,
+        ],
+    ]);
+    clearWhiteBorder(pixels, 5);
+    expect(pixels[3], 0);
+    expect(pixels[12 * 4 + 3], 255);
+  });
+
+  testWidgets('Жест отправляет 11 и 20, отпускание и СТОП завершают передачу', (
+    tester,
+  ) async {
+    final gateway = _NoopGateway();
+    final device = ZlmicroApi.parseProductResponse('123', {
+      'BroadcastPrefix': '77624d5345',
+    });
+    await tester.pumpWidget(
+      MaterialApp(
+        home: ControlPage(device: device, gateway: gateway),
+      ),
+    );
+    await tester.tap(find.text('Жест'));
+    await tester.pumpAndSettle();
+    final pad = find.byKey(const ValueKey('gesture-pad'));
+    final finger = await tester.startGesture(tester.getCenter(pad));
+    await tester.pump(const Duration(milliseconds: 300));
+    expect(gateway.commands.first, KnownDevices.allSteps[1]);
+    await finger.moveTo(tester.getTopLeft(pad) + const Offset(3, 3));
+    await tester.pump(const Duration(milliseconds: 300));
+    expect(
+      gateway.commands.last,
+      KnownDevices.airCommand(KnownDevices.rawWbMse, 0x20),
+    );
+    await finger.up();
+    await tester.pump();
+    expect(gateway.stops, 1);
+    await tester.tap(find.text('Повтор'));
+    await tester.pump();
+    await tester.tap(find.text('СТОП'));
+    await tester.pump();
+    final count = gateway.commands.length;
+    await tester.pump(const Duration(seconds: 2));
+    expect(gateway.commands.length, count);
+    expect(gateway.stops, 2);
+  });
+
+  testWidgets('Порядок и видимость сохраняются в профиле устройства', (
+    tester,
+  ) async {
+    SharedPreferences.setMockInitialValues({});
+    final store = await LocalStore.open();
+    await store.saveDevices([demoDevice]);
+    await tester.pumpWidget(
+      MaterialApp(
+        home: ControlPage(
+          device: demoDevice,
+          store: store,
+          gateway: _NoopGateway(),
+        ),
+      ),
+    );
+    await tester.tap(find.byTooltip('Устройство'));
+    await tester.pumpAndSettle();
+    await tester.tap(find.text('Настроить режимы'));
+    await tester.pumpAndSettle();
+    await tester.tap(find.byType(Switch).first);
+    await tester.pumpAndSettle();
+    await tester.drag(
+      find.byIcon(Icons.drag_handle).at(1),
+      const Offset(0, 95),
+    );
+    await tester.pumpAndSettle();
+    await tester.tap(find.text('Готово'));
+    await tester.pumpAndSettle();
+    expect(store.loadDevices().single.hiddenModes, ['Пульт']);
+    expect(store.loadDevices().single.modeOrder[1], 'Ритмы');
+    expect(find.text('Пульт'), findsNothing);
+  });
+
+  testWidgets('Боковой свайп iOS закрывает пульт и останавливает передачу', (
+    tester,
+  ) async {
+    final gateway = _NoopGateway();
+    await tester.pumpWidget(
+      MaterialApp(
+        theme: ThemeData(platform: TargetPlatform.iOS),
+        home: Builder(
+          builder: (ctx) => Center(
+            child: TextButton(
+              onPressed: () => Navigator.of(ctx).push(
+                MaterialPageRoute<void>(
+                  builder: (_) =>
+                      ControlPage(device: demoDevice, gateway: gateway),
+                ),
+              ),
+              child: const Text('Открыть'),
+            ),
+          ),
+        ),
+      ),
+    );
+    await tester.tap(find.text('Открыть'));
+    await tester.pumpAndSettle();
+    await tester.tap(find.text('Режим 1'));
+    await tester.pump();
+    await tester.dragFrom(const Offset(1, 250), const Offset(700, 0));
+    await tester.pumpAndSettle();
+    expect(find.text('Открыть'), findsOneWidget);
+    expect(gateway.stops, 1);
+  });
+
+  testWidgets('Экран управления рисует док TX · REC · СТОП и плитки режимов', (
+    WidgetTester tester,
+  ) async {
+    final gateway = _NoopGateway();
+    await tester.pumpWidget(
+      MaterialApp(
+        home: ControlPage(device: demoDevice, gateway: gateway),
+      ),
     );
 
     expect(find.text('REC'), findsOneWidget);
@@ -38,8 +327,9 @@ void main() {
     expect(find.text('Режим 1'), findsOneWidget);
   });
 
-  testWidgets('Экран управления без каналов показывает заглушку',
-      (WidgetTester tester) async {
+  testWidgets('Экран управления без каналов показывает заглушку', (
+    WidgetTester tester,
+  ) async {
     const emptyDevice = DeviceProfile(
       id: 'demo-2',
       name: 'Пустое',
@@ -47,22 +337,28 @@ void main() {
       manufacturerId: 65520,
       channels: <DeviceChannel>[],
     );
-    await tester.pumpWidget(MaterialApp(
-      home: ControlPage(device: emptyDevice, gateway: _NoopGateway()),
-    ));
+    await tester.pumpWidget(
+      MaterialApp(
+        home: ControlPage(device: emptyDevice, gateway: _NoopGateway()),
+      ),
+    );
     expect(find.text('У устройства нет каналов'), findsOneWidget);
   });
 }
 
 /// Заглушка-шлюз для widget-тестов: не трогает MethodChannel.
 class _NoopGateway implements BleAdvertiserGateway {
+  final commands = <String>[];
+  int stops = 0;
   @override
   Future<void> broadcastCommand({
     required String prefixHex,
     required String commandHex,
     required int manufacturerId,
     required int durationMs,
-  }) async {}
+  }) async {
+    commands.add(commandHex);
+  }
 
   @override
   Future<void> broadcastStop({
@@ -70,7 +366,9 @@ class _NoopGateway implements BleAdvertiserGateway {
     required String stopHex,
     required int manufacturerId,
     required int durationMs,
-  }) async {}
+  }) async {
+    stops++;
+  }
 
   @override
   Future<BluetoothAdapterState> getBluetoothState() async =>

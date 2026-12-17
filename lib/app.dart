@@ -84,7 +84,7 @@ class RootShell extends StatefulWidget {
 class _RootShellState extends State<RootShell> {
   int _index = 0;
 
-  late final List<Widget> _pages = <Widget>[
+  List<Widget> get _pages => <Widget>[
     DevicesPage(store: widget.controller.store),
     ProfilePage(controller: widget.controller),
   ];

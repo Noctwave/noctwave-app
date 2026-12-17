@@ -15,8 +15,10 @@ class RhythmsMode extends StatefulWidget {
     required this.device,
     required this.store,
     required this.onCommand,
+    required this.onStop,
   });
 
+  final VoidCallback onStop;
   final DeviceProfile device;
   final LocalStore store;
   final void Function(String channelId, String cmdHex) onCommand;
@@ -35,7 +37,10 @@ class _RhythmsModeState extends State<RhythmsMode> {
   @override
   void initState() {
     super.initState();
-    _player = PatternPlayer(onCommand: widget.onCommand);
+    _player = PatternPlayer(
+      onCommand: widget.onCommand,
+      onComplete: _endPlayback,
+    );
     _reload();
   }
 
@@ -54,10 +59,15 @@ class _RhythmsModeState extends State<RhythmsMode> {
     });
   }
 
+  void _endPlayback() {
+    _player.stop();
+    widget.onStop();
+    setState(() => _playingId = null);
+  }
+
   void _togglePlay(RecordedPattern pattern) {
     if (_playingId == pattern.id) {
-      _player.stop();
-      setState(() => _playingId = null);
+      _endPlayback();
       return;
     }
     _player.play(pattern, speed: _speed, loop: _loop);
@@ -77,7 +87,8 @@ class _RhythmsModeState extends State<RhythmsMode> {
             child: const Text('Отмена'),
           ),
           FilledButton(
-            onPressed: () => Navigator.pop(dialogContext, controller.text.trim()),
+            onPressed: () =>
+                Navigator.pop(dialogContext, controller.text.trim()),
             child: const Text('Сохранить'),
           ),
         ],
@@ -95,11 +106,12 @@ class _RhythmsModeState extends State<RhythmsMode> {
 
   Future<void> _delete(RecordedPattern pattern) async {
     if (_playingId == pattern.id) {
-      _player.stop();
-      _playingId = null;
+      _endPlayback();
     }
-    final all =
-        widget.store.loadPatterns().where((p) => p.id != pattern.id).toList();
+    final all = widget.store
+        .loadPatterns()
+        .where((p) => p.id != pattern.id)
+        .toList();
     await widget.store.savePatterns(all);
     _reload();
   }
@@ -113,14 +125,19 @@ class _RhythmsModeState extends State<RhythmsMode> {
           child: Column(
             mainAxisAlignment: MainAxisAlignment.center,
             children: <Widget>[
-              const Icon(Icons.music_note_outlined,
-                  size: 48, color: NoctwavePalette.textSecondary),
+              Icon(
+                Icons.music_note_outlined,
+                size: 48,
+                color: NoctwaveColors.of(context).textSecondary,
+              ),
               const SizedBox(height: 12),
-              const Text(
+              Text(
                 'Ритмов пока нет.\nНажмите REC в доке, чтобы записать сессию,\n'
                 'или сохраните жест в «Ритмы».',
                 textAlign: TextAlign.center,
-                style: TextStyle(color: NoctwavePalette.textSecondary),
+                style: TextStyle(
+                  color: NoctwaveColors.of(context).textSecondary,
+                ),
               ),
             ],
           ),
@@ -185,7 +202,10 @@ class _RhythmsModeState extends State<RhythmsMode> {
                       }
                     },
                     itemBuilder: (context) => const <PopupMenuEntry<String>>[
-                      PopupMenuItem(value: 'rename', child: Text('Переименовать')),
+                      PopupMenuItem(
+                        value: 'rename',
+                        child: Text('Переименовать'),
+                      ),
                       PopupMenuItem(value: 'delete', child: Text('Удалить')),
                     ],
                   ),

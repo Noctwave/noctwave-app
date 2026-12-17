@@ -25,17 +25,14 @@ class ZlmicroApi {
 
   static const Duration timeout = Duration(seconds: 8);
 
-  static Uri endpointFor(String barcode) => Uri.http(
-        'lovespouse.zlmicro.com',
-        '/index.php',
-        <String, String>{
-          'g': 'App',
-          'm': 'Diyapp',
-          'a': 'getproductdetail',
-          'barcode': barcode,
-          'userid': '-1',
-        },
-      );
+  static Uri endpointFor(String barcode) =>
+      Uri.http('lovespouse.zlmicro.com', '/index.php', <String, String>{
+        'g': 'App',
+        'm': 'Diyapp',
+        'a': 'getproductdetail',
+        'barcode': barcode,
+        'userid': '-1',
+      });
 
   /// Запрашивает модель по коду и парсит ответ в профиль.
   Future<DeviceProfile> fetchDevice(String barcode) async {
@@ -60,8 +57,8 @@ class ZlmicroApi {
     }
     Map<String, dynamic> json;
     try {
-      json = jsonDecode(utf8.decode(response.bodyBytes))
-          as Map<String, dynamic>;
+      json =
+          jsonDecode(utf8.decode(response.bodyBytes)) as Map<String, dynamic>;
     } catch (_) {
       throw const ImportException('Не удалось разобрать ответ сервера');
     }
@@ -97,7 +94,7 @@ class ZlmicroApi {
         int.parse(rawClean.substring(i, i + 2), radix: 16),
     ];
 
-    final pics = (data['Pics'] ?? '').toString();
+    final pics = productImageUrl(data['Pics']);
 
     // Эфирный префикс из сырого (wbMSE → 6DB643CE97FE427C).
     final airPrefix = rawBytes.length == 5
@@ -109,20 +106,45 @@ class ZlmicroApi {
     final family = KnownDevices.byPrefix(airPrefix);
     final channels = rawBytes.length == 5
         ? KnownDevices.channelsFromRawPrefix(rawBytes)
-        : (family?.channels ?? KnownDevices.channelsFromRawPrefix(KnownDevices.rawWbMse));
+        : (family?.channels ??
+              KnownDevices.channelsFromRawPrefix(KnownDevices.rawWbMse));
 
     return DeviceProfile(
       id: 'import-$barcode-${DateTime.now().millisecondsSinceEpoch}',
       barcode: barcode,
       name: name,
-      localImagePath: pics.isEmpty ? null : pics,
-      broadcastPrefixHex:
-          airPrefix.isEmpty ? '6DB643CE97FE427C' : airPrefix,
+      localImagePath: pics,
+      broadcastPrefixHex: airPrefix.isEmpty ? '6DB643CE97FE427C' : airPrefix,
       // Company ID = 255 (0xFF) по декомпиляции 4.2.6, не 0xFFF0.
       manufacturerId: KnownDevices.companyId,
       channels: channels,
       createdAt: DateTime.now().toUtc(),
     );
+  }
+
+  static String? productImageUrl(Object? value) {
+    if (value is List) {
+      return value.map(productImageUrl).whereType<String>().firstOrNull;
+    }
+    if (value is! String || value.trim().isEmpty) return null;
+    final raw = value.trim();
+    if (raw.startsWith('[')) {
+      try {
+        return productImageUrl(jsonDecode(raw));
+      } on FormatException {
+        return null;
+      }
+    }
+    final first = raw.split(RegExp(r'[,;]\s*(?=https?://)')).first;
+    final uri = Uri.tryParse(first);
+    if (uri == null) return null;
+    final url = Uri.https('image.zlmicro.com', '/').resolveUri(uri);
+    if (!['http', 'https'].contains(url.scheme) || url.host.isEmpty) {
+      return null;
+    }
+    return url.host == 'image.zlmicro.com'
+        ? url.replace(scheme: 'https').toString()
+        : url.toString();
   }
 
   void dispose() => _client.close();

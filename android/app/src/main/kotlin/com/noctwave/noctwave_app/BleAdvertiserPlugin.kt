@@ -157,7 +157,7 @@ class BleAdvertiserPlugin : FlutterPlugin, MethodChannel.MethodCallHandler {
 
         val callback = object : AdvertiseCallback() {
             override fun onStartFailure(errorCode: Int) {
-                stopAdvertisingInternal()
+                if (activeCallback === this) stopAdvertisingInternal()
             }
         }
         activeCallback = callback

@@ -91,12 +91,16 @@ class DeviceProfile {
     required this.broadcastPrefixHex,
     required this.manufacturerId,
     required this.channels,
+    this.modeOrder = const [],
+    this.hiddenModes = const [],
     this.barcode,
     this.localImagePath,
     this.createdAt,
   });
 
   final String id;
+  final List<String> modeOrder;
+  final List<String> hiddenModes;
   final String? barcode;
   final String name;
   final String? localImagePath;
@@ -113,6 +117,8 @@ class DeviceProfile {
 
   factory DeviceProfile.fromJson(Map<String, dynamic> json) => DeviceProfile(
         id: json['id'] as String,
+        modeOrder: (json['modeOrder'] as List?)?.cast<String>() ?? const [],
+        hiddenModes: (json['hiddenModes'] as List?)?.cast<String>() ?? const [],
         barcode: json['barcode'] as String?,
         name: json['name'] as String,
         localImagePath: json['localImagePath'] as String?,
@@ -128,6 +134,8 @@ class DeviceProfile {
 
   Map<String, dynamic> toJson() => <String, dynamic>{
         'id': id,
+        if (modeOrder.isNotEmpty) 'modeOrder': modeOrder,
+        if (hiddenModes.isNotEmpty) 'hiddenModes': hiddenModes,
         if (barcode != null) 'barcode': barcode,
         'name': name,
         if (localImagePath != null) 'localImagePath': localImagePath,

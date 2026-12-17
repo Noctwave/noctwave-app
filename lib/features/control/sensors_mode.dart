@@ -13,11 +13,7 @@ import '../../core/theme/noctwave_theme.dart';
 /// unit-тестов; источник данных — Stream ускорений (sensors_plus)
 /// или ручная подача в тестах.
 class ShakeFilter {
-  ShakeFilter({
-    this.alpha = 0.35,
-    this.gain = 1.0,
-    this.threshold = 0.15,
-  });
+  ShakeFilter({this.alpha = 0.35, this.gain = 1.0, this.threshold = 0.15});
 
   /// Коэффициент EMA (ТЗ 4.4): S_t = alpha * X_t + (1 - alpha) * S_(t-1).
   double alpha;
@@ -75,10 +71,12 @@ class SensorsMode extends StatefulWidget {
     super.key,
     required this.onSample,
     required this.accelerometerEvents,
+    this.onLock,
   });
 
   /// Колбэк нормализованного сигнала u(t) ∈ [0, 1].
   final void Function(double u) onSample;
+  final VoidCallback? onLock;
 
   /// Поток событий акселерометра (x, y, z) в м/с².
   /// В продакшене — sensors_plus; в тестах — контролируемый Stream.
@@ -92,22 +90,17 @@ class _SensorsModeState extends State<SensorsMode> {
   final ShakeFilter _filter = ShakeFilter();
   StreamSubscription<(double, double, double)>? _sub;
   bool _active = false;
-  bool _touchLock = false;
   double _currentLevel = 0;
 
-  @override
-  void initState() {
-    super.initState();
-    _start();
-  }
-
+  // Rebuilding after STOP must never reactivate the accelerometer.
   void _start() {
     _sub?.cancel();
     _sub = widget.accelerometerEvents.listen((event) {
+      if (!mounted || !_active) return;
       final u = _filter.push(event.$1, event.$2, event.$3);
       _currentLevel = u;
       widget.onSample(u);
-      if (mounted && !_touchLock) setState(() {});
+      if (mounted) setState(() {});
     });
     setState(() => _active = true);
   }
@@ -128,8 +121,10 @@ class _SensorsModeState extends State<SensorsMode> {
             Icon(Icons.vibration, color: Theme.of(context).colorScheme.primary),
             const SizedBox(width: 8),
             const Expanded(
-              child: Text('Тряска (Shake)',
-                  style: TextStyle(fontWeight: FontWeight.w600)),
+              child: Text(
+                'Управление движением',
+                style: TextStyle(fontWeight: FontWeight.w600),
+              ),
             ),
             Switch(
               value: _active,
@@ -140,6 +135,7 @@ class _SensorsModeState extends State<SensorsMode> {
                 } else {
                   _sub?.cancel();
                   _sub = null;
+                  _currentLevel = 0;
                   _filter.reset();
                   widget.onSample(0);
                 }
@@ -154,31 +150,40 @@ class _SensorsModeState extends State<SensorsMode> {
           child: LinearProgressIndicator(
             value: _currentLevel,
             minHeight: 12,
-            backgroundColor: NoctwavePalette.outline,
+            backgroundColor: NoctwaveColors.of(context).outline,
             valueColor: AlwaysStoppedAnimation<Color>(
-              NoctwavePalette.accentForIntensity(_currentLevel, from: Theme.of(context).colorScheme.primary),
+              NoctwavePalette.accentForIntensity(
+                _currentLevel,
+                from: Theme.of(context).colorScheme.primary,
+              ),
             ),
           ),
         ),
         const SizedBox(height: 16),
-        Text('Плавность (alpha): ${_filter.alpha.toStringAsFixed(2)}',
-            style: const TextStyle(color: NoctwavePalette.textSecondary)),
+        Text(
+          'Плавность: ${_filter.alpha.toStringAsFixed(2)}',
+          style: TextStyle(color: NoctwaveColors.of(context).textSecondary),
+        ),
         Slider(
           value: _filter.alpha,
           min: 0.05,
           max: 1.0,
           onChanged: (v) => setState(() => _filter.alpha = v),
         ),
-        Text('Чувствительность (Gain): ${_filter.gain.toStringAsFixed(2)}',
-            style: const TextStyle(color: NoctwavePalette.textSecondary)),
+        Text(
+          'Чувствительность: ${_filter.gain.toStringAsFixed(2)}',
+          style: TextStyle(color: NoctwaveColors.of(context).textSecondary),
+        ),
         Slider(
           value: _filter.gain,
           min: 0.25,
           max: 3.0,
           onChanged: (v) => setState(() => _filter.gain = v),
         ),
-        Text('Порог срабатывания: ${_filter.threshold.toStringAsFixed(2)}',
-            style: const TextStyle(color: NoctwavePalette.textSecondary)),
+        Text(
+          'Порог срабатывания: ${_filter.threshold.toStringAsFixed(2)}',
+          style: TextStyle(color: NoctwaveColors.of(context).textSecondary),
+        ),
         Slider(
           value: _filter.threshold,
           min: 0.0,
@@ -186,13 +191,12 @@ class _SensorsModeState extends State<SensorsMode> {
           onChanged: (v) => setState(() => _filter.threshold = v),
         ),
         const SizedBox(height: 8),
-        // Локальная блокировка касаний на время активной тряски (ТЗ 4.4).
-        SwitchListTile(
-          title: const Text('Блокировка касаний'),
-          subtitle: const Text('Не реагировать на экран во время тряски'),
-          value: _touchLock,
-          onChanged: (v) => setState(() => _touchLock = v),
-        ),
+        if (widget.onLock != null)
+          OutlinedButton.icon(
+            onPressed: widget.onLock,
+            icon: const Icon(Icons.lock_outline_rounded),
+            label: const Text('Заблокировать касания'),
+          ),
       ],
     );
   }

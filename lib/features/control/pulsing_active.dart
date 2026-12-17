@@ -63,7 +63,7 @@ class _PulsingActiveState extends State<PulsingActive>
 
   @override
   Widget build(BuildContext context) {
-    if (!widget.enabled || widget.intensity <= 0) return widget.child;
+    // Keep the gesture recognizer mounted when a long press starts the glow.
     final accent = Theme.of(context).colorScheme.primary;
     return AnimatedBuilder(
       animation: _controller,
@@ -71,14 +71,17 @@ class _PulsingActiveState extends State<PulsingActive>
         // Дыхание: медленный синус, глубина растёт с интенсивностью.
         final t = math.sin(_controller.value * math.pi / 2);
         final depth =
-            widget.min + (widget.max - widget.min) * widget.intensity.clamp(0.0, 1.0);
+            widget.min +
+            (widget.max - widget.min) * widget.intensity.clamp(0.0, 1.0);
         final glow = accent.withValues(alpha: t * depth);
         return DecoratedBox(
           decoration: BoxDecoration(
             borderRadius: BorderRadius.circular(16),
-            boxShadow: <BoxShadow>[
-              BoxShadow(color: glow, blurRadius: 18, spreadRadius: 1),
-            ],
+            boxShadow: !widget.enabled || widget.intensity <= 0
+                ? null
+                : <BoxShadow>[
+                    BoxShadow(color: glow, blurRadius: 18, spreadRadius: 1),
+                  ],
           ),
           child: child,
         );
@@ -95,4 +98,3 @@ double intensityOfHex(String? lastHex, DeviceChannel channel) {
   if (idx <= 0 || channel.intensityStepsHex.length < 2) return 0.5;
   return (idx / (channel.intensityStepsHex.length - 1)).clamp(0.0, 1.0);
 }
-
