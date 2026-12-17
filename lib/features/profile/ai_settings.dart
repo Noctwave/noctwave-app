@@ -29,14 +29,8 @@ class _AiSettingsState extends State<AiSettings> {
   }
 
   void save() {
-    final uri = Uri.tryParse(url.text.trim());
-    if (uri == null ||
-        uri.scheme != 'https' ||
-        uri.host.isEmpty ||
-        uri.userInfo.isNotEmpty ||
-        uri.hasQuery ||
-        uri.hasFragment ||
-        model.text.trim().isEmpty) {
+    final uri = AiConnection.resolveEndpoint(url.text);
+    if (uri == null || model.text.trim().isEmpty) {
       setState(
         () => error = 'Укажи адрес HTTPS без параметров и название модели.',
       );
@@ -77,11 +71,33 @@ class _AiSettingsState extends State<AiSettings> {
         TextField(
           controller: url,
           onChanged: (_) => secret.clear(),
+          keyboardType: TextInputType.url,
           autocorrect: false,
           decoration: const InputDecoration(
-            labelText: 'Полный адрес API',
+            labelText: 'Адрес API или полный путь',
+            hintText: 'https://example.com/v1',
             helperText: 'При изменении адреса ключ очищается',
           ),
+        ),
+        ValueListenableBuilder<TextEditingValue>(
+          valueListenable: url,
+          builder: (context, value, _) {
+            final endpoint = AiConnection.resolveEndpoint(value.text);
+            if (value.text.trim().isEmpty) return const SizedBox.shrink();
+            return Padding(
+              padding: const EdgeInsets.only(top: 10, bottom: 8),
+              child: Text(
+                endpoint == null
+                    ? 'Проверь адрес HTTPS без логина и параметров'
+                    : 'Запросы пойдут на $endpoint',
+                style: Theme.of(context).textTheme.bodySmall?.copyWith(
+                  color: endpoint == null
+                      ? Theme.of(context).colorScheme.error
+                      : null,
+                ),
+              ),
+            );
+          },
         ),
         TextField(
           controller: model,

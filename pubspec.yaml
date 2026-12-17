@@ -37,3 +37,4 @@ flutter:
 
   assets:
     - assets/builtin_devices.json
+    - assets/4923.png

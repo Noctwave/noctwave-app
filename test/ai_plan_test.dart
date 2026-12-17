@@ -7,6 +7,47 @@ import 'package:noctwave_app/core/network/ai_plan.dart';
 import 'package:noctwave_app/core/network/zlmicro_api.dart';
 
 void main() {
+  test('Base URL and full URL both target chat completions', () {
+    for (final path in ['/v1', '/v1/', '/v1/chat/completions', '']) {
+      expect(
+        AiConnection(
+          Uri.https('example.org', path),
+          'demo',
+          '',
+        ).chatEndpoint.path,
+        '/v1/chat/completions',
+      );
+    }
+  });
+  test('Адрес API дополняется один раз с сохранением хоста и пути', () {
+    for (final item in {
+      ' ai.xdnew.space ': 'ai.xdnew.space/v1/chat/completions',
+      r'https\://ai.xdnew\.space/v1': 'ai.xdnew.space/v1/chat/completions',
+      'example.org:8443/proxy/v2/chat/':
+          'example.org:8443/proxy/v2/chat/completions',
+      'example.org/api/v1/models': 'example.org/api/v1/chat/completions',
+      'example.org/api/': 'example.org/api/v1/chat/completions',
+      'example.org/v1/responses': 'example.org/v1/chat/completions',
+      'openrouter.ai': 'openrouter.ai/api/v1/chat/completions',
+      'api.groq.com': 'api.groq.com/openai/v1/chat/completions',
+      'generativelanguage.googleapis.com':
+          'generativelanguage.googleapis.com/v1beta/openai/chat/completions',
+    }.entries) {
+      final uri = AiConnection.resolveEndpoint(item.key)!;
+      expect(uri.toString(), 'https://${item.value}');
+      expect(AiConnection.resolveEndpoint(uri.toString()), uri);
+    }
+    for (final invalid in [
+      '',
+      'http://example.org',
+      'https://a@b.org',
+      'a.org?key=x',
+      'a.org#x',
+      'a b.org',
+    ]) {
+      expect(AiConnection.resolveEndpoint(invalid), isNull);
+    }
+  });
   final api = AiConnection(
     Uri.https('example.org', '/v1/chat/completions'),
     'demo',

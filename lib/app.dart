@@ -29,10 +29,21 @@ class NoctwaveApp extends StatelessWidget {
         };
         return MaterialApp(
           title: 'Noctwave',
+          builder: (context, child) => GestureDetector(
+            behavior: HitTestBehavior.translucent,
+            onTap: () => FocusManager.instance.primaryFocus?.unfocus(),
+            child: child,
+          ),
           debugShowCheckedModeBanner: false,
           themeMode: themeMode,
-          theme: buildNoctwaveTheme(colors: NoctwaveColors.light, accent: accent),
-          darkTheme: buildNoctwaveTheme(colors: NoctwaveColors.dark, accent: accent),
+          theme: buildNoctwaveTheme(
+            colors: NoctwaveColors.light,
+            accent: accent,
+          ),
+          darkTheme: buildNoctwaveTheme(
+            colors: NoctwaveColors.dark,
+            accent: accent,
+          ),
           home: _LockGate(
             controller: controller,
             child: RootShell(controller: controller),

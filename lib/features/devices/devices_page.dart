@@ -336,13 +336,24 @@ class _DevicesPageState extends State<DevicesPage> {
                     Row(
                       mainAxisAlignment: MainAxisAlignment.spaceBetween,
                       children: <Widget>[
-                        DeviceAvatar(
-                          url:
-                              ZlmicroApi.productImageUrl(
-                                device.localImagePath,
-                              ) ??
-                              '',
-                        ),
+                        if (device.barcode == '4923' ||
+                            (device.localImagePath ?? '').contains(
+                              '20230608134458286.png',
+                            ))
+                          Image.asset(
+                            'assets/4923.png',
+                            width: 52,
+                            height: 52,
+                            fit: BoxFit.contain,
+                          )
+                        else
+                          DeviceAvatar(
+                            url:
+                                ZlmicroApi.productImageUrl(
+                                  device.localImagePath,
+                                ) ??
+                                '',
+                          ),
                         // Большая зона тапа (44×44), без ripple-анимации.
                         GestureDetector(
                           behavior: HitTestBehavior.opaque,

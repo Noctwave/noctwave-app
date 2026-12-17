@@ -911,6 +911,8 @@ class _ControlPageState extends State<ControlPage> {
               );
       case 'ИИ-пилот':
         return AiMode(
+          store: widget.store,
+          deviceId: widget.device.id,
           channels: _profile.activeChannels,
           send: (id, cmd) {
             if (active()) _sendChannel(id, cmd);

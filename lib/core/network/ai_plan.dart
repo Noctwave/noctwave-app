@@ -9,6 +9,52 @@ class AiConnection {
   final String model;
   final String key;
   static AiConnection? current;
+
+  /// Resolve locally. Never probe guessed hosts with the user's key.
+  static Uri? resolveEndpoint(String input) {
+    final raw = input
+        .trim()
+        .replaceAll(r'\:', ':')
+        .replaceAll(r'\.', '.')
+        .replaceAll(r'\/', '/');
+    if (raw.isEmpty || RegExp(r'[\s\\?#]').hasMatch(raw)) return null;
+    final value = raw.startsWith('//')
+        ? 'https:$raw'
+        : raw.contains('://')
+        ? raw
+        : 'https://$raw';
+    final uri = Uri.tryParse(value);
+    if (uri == null ||
+        uri.scheme != 'https' ||
+        uri.host.isEmpty ||
+        uri.authority.contains('@') ||
+        uri.host.contains('%') ||
+        (uri.hasPort && (uri.port < 1 || uri.port > 65535))) {
+      return null;
+    }
+    var path = uri.path
+        .replaceAll(RegExp('/+'), '/')
+        .replaceFirst(RegExp(r'/+$'), '');
+    if (path.endsWith('/chat/completions')) return uri.replace(path: path);
+    if (path.endsWith('/chat')) return uri.replace(path: '$path/completions');
+    path = path.replaceFirst(RegExp(r'/(models|responses|completions)$'), '');
+    if (uri.host == 'openrouter.ai' &&
+        (path.isEmpty || path == '/v1' || path == '/api')) {
+      path = '/api/v1';
+    } else if (uri.host == 'generativelanguage.googleapis.com' &&
+        (path.isEmpty || path == '/v1beta')) {
+      path = '/v1beta/openai';
+    } else if (uri.host == 'api.groq.com' &&
+        (path.isEmpty || path == '/v1' || path == '/openai')) {
+      path = '/openai/v1';
+    } else if (path.isEmpty || path.endsWith('/api')) {
+      path += '/v1';
+    }
+    return uri.replace(path: '$path/chat/completions');
+  }
+
+  Uri get chatEndpoint =>
+      resolveEndpoint(endpoint.toString()) ?? (throw const FormatException());
 }
 
 typedef AiStep = ({int button, int seconds});
@@ -28,7 +74,7 @@ Stream<AiStep> generatePlan(
       limit > 300) {
     throw const FormatException();
   }
-  final request = http.Request('POST', api.endpoint)
+  final request = http.Request('POST', api.chatEndpoint)
     ..followRedirects = false
     ..headers.addAll({
       'Content-Type': 'application/json',
@@ -54,7 +100,7 @@ Stream<AiStep> generatePlan(
     );
   final response = await client
       .send(request)
-      .timeout(const Duration(seconds: 20));
+      .timeout(const Duration(seconds: 60));
   if (response.statusCode != 200) {
     throw http.ClientException('HTTP ${response.statusCode}');
   }
@@ -62,7 +108,7 @@ Stream<AiStep> generatePlan(
   var bytes = 0;
   var pending = '';
   final lines = response.stream
-      .timeout(const Duration(seconds: 20))
+      .timeout(const Duration(seconds: 60))
       .map((data) {
         bytes += data.length;
         if (bytes > 262144) throw const FormatException();
@@ -87,7 +133,12 @@ Stream<AiStep> generatePlan(
       final split = pending.indexOf('\n');
       final row = pending.substring(0, split).trim();
       pending = pending.substring(split + 1);
-      if (row.isEmpty) continue;
+      if (row.isEmpty ||
+          row == '```' ||
+          row == '```json' ||
+          row == '```jsonl') {
+        continue;
+      }
       final obj = jsonDecode(row);
       if (obj is! Map || obj.length != 2) throw const FormatException();
       final button = obj['button'], seconds = obj['seconds'];

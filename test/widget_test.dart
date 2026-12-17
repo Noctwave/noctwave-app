@@ -1,3 +1,4 @@
+import 'package:noctwave_app/features/control/ai_mode.dart';
 import 'package:noctwave_app/features/devices/devices_page.dart';
 import 'package:noctwave_app/core/theme/noctwave_theme.dart';
 
@@ -129,6 +130,43 @@ void main() {
     expect(size.width, size.height);
   });
 
+  testWidgets('ИИ-пилот восстанавливает черновик после пересоздания', (
+    tester,
+  ) async {
+    SharedPreferences.setMockInitialValues({});
+    final store = await LocalStore.open();
+    Widget page() => MaterialApp(
+      home: Scaffold(
+        body: AiMode(
+          deviceId: demoDevice.id,
+          store: store,
+          channels: demoDevice.channels,
+          send: (_, _) {},
+          stop: () {},
+        ),
+      ),
+    );
+    await tester.pumpWidget(page());
+    await tester.tap(find.text('№2'));
+    await tester.enterText(find.byType(TextField), 'Плавная смена');
+    await tester.tap(find.text('№1'));
+    await tester.pump();
+    expect(tester.testTextInput.isVisible, isFalse);
+    await tester.pumpWidget(const SizedBox());
+    await tester.pumpWidget(page());
+    expect(
+      tester.widget<TextField>(find.byType(TextField)).controller!.text,
+      'Плавная смена',
+    );
+    expect(
+      tester.widget<FilterChip>(find.widgetWithText(FilterChip, '№2')).selected,
+      isTrue,
+    );
+    expect(
+      tester.widget<FilterChip>(find.widgetWithText(FilterChip, '№1')).selected,
+      isFalse,
+    );
+  });
   testWidgets('Второй канал можно скрыть без потери профиля', (tester) async {
     SharedPreferences.setMockInitialValues({});
     final store = await LocalStore.open();

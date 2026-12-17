@@ -6,14 +6,19 @@ import 'package:material_ui/material_ui.dart';
 import '../../core/models/device_profile.dart';
 import '../../core/network/ai_plan.dart';
 import '../profile/ai_settings.dart';
+import '../../core/storage/local_store.dart';
 
 class AiMode extends StatefulWidget {
   const AiMode({
     super.key,
+    required this.deviceId,
+    required this.store,
     required this.channels,
     required this.send,
     required this.stop,
   });
+  final String deviceId;
+  final LocalStore? store;
   final List<DeviceChannel> channels;
   final void Function(String, String) send;
   final VoidCallback stop;
@@ -37,6 +42,37 @@ class _AiModeState extends State<AiMode> {
           selected.presets.every((p) => p.id.startsWith('remote_'))
       ? selected.presets.map((p) => p.cmdHex).toList()
       : selected.intensityStepsHex.skip(1).toList();
+
+  late final Map<String, dynamic> draft;
+  @override
+  void initState() {
+    super.initState();
+    draft = widget.store?.aiDraft(widget.deviceId) ?? {};
+    prompt.text = draft['prompt'] as String? ?? '';
+    limit = (draft['limit'] as int? ?? 30).clamp(10, 300);
+    final saved = widget.channels.indexWhere((c) => c.id == draft['channel']);
+    if (saved >= 0) channel = saved;
+    if (widget.channels.isNotEmpty) _restoreButtons();
+  }
+
+  void _restoreButtons() {
+    final buttons = draft['buttons.${selected.id}'] as List?;
+    allowed
+      ..clear()
+      ..addAll(
+        (buttons ?? [1]).whereType<int>().where(
+          (n) => n > 0 && n <= commands.length,
+        ),
+      );
+  }
+
+  void _save() {
+    draft['prompt'] = prompt.text;
+    draft['limit'] = limit;
+    draft['channel'] = selected.id;
+    draft['buttons.${selected.id}'] = allowed.toList();
+    unawaited(widget.store?.saveAiDraft(widget.deviceId, draft));
+  }
 
   void cancel() {
     epoch++;
@@ -66,6 +102,7 @@ class _AiModeState extends State<AiMode> {
   }
 
   Future<void> generate() async {
+    FocusScope.of(context).unfocus();
     final api = AiConnection.current;
     if (api == null || allowed.isEmpty || streaming || playing) return;
     final id = ++epoch;
@@ -89,9 +126,24 @@ class _AiModeState extends State<AiMode> {
         setState(() => plan.add(step));
       }
       if (mounted && epoch == id) setState(() => streaming = false);
-    } catch (_) {
+    } catch (error) {
       if (mounted && epoch == id) {
-        finish('Поток прерван или ответ вне границ. Проверь API и модель.');
+        finish(switch (error) {
+          TimeoutException() => 'Модель не ответила за минуту.',
+          http.ClientException(message: 'HTTP 401' || 'HTTP 403') =>
+            'Проверь API-ключ и доступ к модели.',
+          http.ClientException(message: 'HTTP 404') =>
+            'Проверь адрес API и ID модели.',
+          http.ClientException(message: 'HTTP 429') =>
+            'Лимит запросов исчерпан. Попробуй позже.',
+          http.ClientException(:final message)
+              when message.startsWith('HTTP ') =>
+            'Ошибка API · $message',
+          FormatException() =>
+            'Ответ не соответствует формату или выбранным ограничениям.',
+          _ =>
+            'Соединение прервано. Проверь сеть и поддержку потоковых ответов.',
+        });
       }
     } finally {
       connection.close();
@@ -208,9 +260,8 @@ class _AiModeState extends State<AiMode> {
                       ? null
                       : (_) => setState(() {
                           channel = i;
-                          allowed
-                            ..clear()
-                            ..add(1);
+                          _restoreButtons();
+                          _save();
                           plan.clear();
                         }),
                 ),
@@ -239,6 +290,7 @@ class _AiModeState extends State<AiMode> {
                         } else {
                           allowed.remove(n);
                         }
+                        _save();
                       }),
               ),
           ],
@@ -253,6 +305,7 @@ class _AiModeState extends State<AiMode> {
               ? null
               : (v) => setState(() {
                   limit = v.round();
+                  _save();
                   plan.clear();
                 }),
         ),
@@ -261,7 +314,11 @@ class _AiModeState extends State<AiMode> {
           enabled: !busy,
           maxLength: 500,
           maxLines: 2,
-          onChanged: (_) => setState(plan.clear),
+          onTapOutside: (_) => FocusScope.of(context).unfocus(),
+          onChanged: (_) {
+            _save();
+            setState(plan.clear);
+          },
           decoration: const InputDecoration(
             labelText: 'Пожелания',
             hintText: 'Плавное начало, затем короткие смены',

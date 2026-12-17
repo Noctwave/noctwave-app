@@ -24,6 +24,17 @@ class LocalStore {
 
   // ── Устройства ──────────────────────────────────────────────────────
 
+  // Local drafts stay outside exported profiles and never contain credentials.
+  Map<String, dynamic> aiDraft(String id) {
+    final raw = _prefs.getString('noctwave.ai.draft.$id');
+    return raw == null
+        ? <String, dynamic>{}
+        : jsonDecode(raw) as Map<String, dynamic>;
+  }
+
+  Future<void> saveAiDraft(String id, Map<String, dynamic> draft) =>
+      _prefs.setString('noctwave.ai.draft.$id', jsonEncode(draft));
+
   List<DeviceProfile> loadDevices() {
     final raw = _prefs.getString(_devicesKey);
     if (raw == null || raw.isEmpty) return <DeviceProfile>[];
@@ -33,11 +44,17 @@ class LocalStore {
         .toList();
   }
 
-  Future<void> saveDevices(List<DeviceProfile> devices) =>
-      _prefs.setString(
-        _devicesKey,
-        jsonEncode(devices.map((d) => d.toJson()).toList()),
-      );
+  Future<void> saveDevices(List<DeviceProfile> devices) async {
+    final ids = devices.map((d) => d.id).toSet();
+    final removed = loadDevices().where((d) => !ids.contains(d.id)).toList();
+    await _prefs.setString(
+      _devicesKey,
+      jsonEncode(devices.map((d) => d.toJson()).toList()),
+    );
+    for (final device in removed) {
+      await _prefs.remove('noctwave.ai.draft.${device.id}');
+    }
+  }
 
   // ── Ритмы ───────────────────────────────────────────────────────────
 
@@ -50,11 +67,10 @@ class LocalStore {
         .toList();
   }
 
-  Future<void> savePatterns(List<RecordedPattern> patterns) =>
-      _prefs.setString(
-        _patternsKey,
-        jsonEncode(patterns.map((p) => p.toJson()).toList()),
-      );
+  Future<void> savePatterns(List<RecordedPattern> patterns) => _prefs.setString(
+    _patternsKey,
+    jsonEncode(patterns.map((p) => p.toJson()).toList()),
+  );
 
   // ── Настройки ───────────────────────────────────────────────────────
 
@@ -70,10 +86,10 @@ class LocalStore {
   // ── Экспорт / импорт всей базы (ТЗ 3.2.5) ──────────────────────────
 
   AppBackup exportBackup() => AppBackup(
-        version: AppBackup.schemaVersion,
-        devices: loadDevices(),
-        patterns: loadPatterns(),
-      );
+    version: AppBackup.schemaVersion,
+    devices: loadDevices(),
+    patterns: loadPatterns(),
+  );
 
   Future<void> importBackup(AppBackup backup) async {
     await saveDevices(backup.devices);
@@ -145,46 +161,44 @@ class AppSettings {
   final int profileAge;
 
   factory AppSettings.fromJson(Map<String, dynamic> json) => AppSettings(
-        hapticsEnabled: (json['hapticsEnabled'] as bool?) ?? true,
-        pulseAnimation: (json['pulseAnimation'] as bool?) ?? true,
-        volumeDownStop: (json['volumeDownStop'] as bool?) ?? true,
-        kegelModule: (json['kegelModule'] as bool?) ?? false,
-        videoModule: (json['videoModule'] as bool?) ?? false,
-        debugModeEnabled: (json['debugModeEnabled'] as bool?) ?? false,
-        autoStopOnExit: (json['autoStopOnExit'] as bool?) ?? true,
-        accentColorValue:
-            (json['accentColorValue'] as num?)?.toInt() ?? 0xFF6366F1,
-        burstDurationMs: (json['burstDurationMs'] as num?)?.toInt() ?? 350,
-        stopBurstDurationMs:
-            (json['stopBurstDurationMs'] as num?)?.toInt() ?? 700,
-        minTxIntervalMs: (json['minTxIntervalMs'] as num?)?.toInt() ?? 180,
-        appPinHash: json['appPinHash'] as String?,
-        biometricUnlock: (json['biometricUnlock'] as bool?) ?? false,
-        themeMode: (json['themeMode'] as String?) ?? 'system',
-        profileName: (json['profileName'] as String?) ?? 'Пользователь',
-        profileGender: (json['profileGender'] as String?) ?? 'Мужской',
-        profileAge: (json['profileAge'] as num?)?.toInt() ?? 30,
-      );
+    hapticsEnabled: (json['hapticsEnabled'] as bool?) ?? true,
+    pulseAnimation: (json['pulseAnimation'] as bool?) ?? true,
+    volumeDownStop: (json['volumeDownStop'] as bool?) ?? true,
+    kegelModule: (json['kegelModule'] as bool?) ?? false,
+    videoModule: (json['videoModule'] as bool?) ?? false,
+    debugModeEnabled: (json['debugModeEnabled'] as bool?) ?? false,
+    autoStopOnExit: (json['autoStopOnExit'] as bool?) ?? true,
+    accentColorValue: (json['accentColorValue'] as num?)?.toInt() ?? 0xFF6366F1,
+    burstDurationMs: (json['burstDurationMs'] as num?)?.toInt() ?? 350,
+    stopBurstDurationMs: (json['stopBurstDurationMs'] as num?)?.toInt() ?? 700,
+    minTxIntervalMs: (json['minTxIntervalMs'] as num?)?.toInt() ?? 180,
+    appPinHash: json['appPinHash'] as String?,
+    biometricUnlock: (json['biometricUnlock'] as bool?) ?? false,
+    themeMode: (json['themeMode'] as String?) ?? 'system',
+    profileName: (json['profileName'] as String?) ?? 'Пользователь',
+    profileGender: (json['profileGender'] as String?) ?? 'Мужской',
+    profileAge: (json['profileAge'] as num?)?.toInt() ?? 30,
+  );
 
   Map<String, dynamic> toJson() => <String, dynamic>{
-        'hapticsEnabled': hapticsEnabled,
-        'pulseAnimation': pulseAnimation,
-        'volumeDownStop': volumeDownStop,
-        'kegelModule': kegelModule,
-        'videoModule': videoModule,
-        'debugModeEnabled': debugModeEnabled,
-        'autoStopOnExit': autoStopOnExit,
-        'accentColorValue': accentColorValue,
-        'burstDurationMs': burstDurationMs,
-        'stopBurstDurationMs': stopBurstDurationMs,
-        'minTxIntervalMs': minTxIntervalMs,
-        if (appPinHash != null) 'appPinHash': appPinHash,
-        'biometricUnlock': biometricUnlock,
-        'themeMode': themeMode,
-        'profileName': profileName,
-        'profileGender': profileGender,
-        'profileAge': profileAge,
-      };
+    'hapticsEnabled': hapticsEnabled,
+    'pulseAnimation': pulseAnimation,
+    'volumeDownStop': volumeDownStop,
+    'kegelModule': kegelModule,
+    'videoModule': videoModule,
+    'debugModeEnabled': debugModeEnabled,
+    'autoStopOnExit': autoStopOnExit,
+    'accentColorValue': accentColorValue,
+    'burstDurationMs': burstDurationMs,
+    'stopBurstDurationMs': stopBurstDurationMs,
+    'minTxIntervalMs': minTxIntervalMs,
+    if (appPinHash != null) 'appPinHash': appPinHash,
+    'biometricUnlock': biometricUnlock,
+    'themeMode': themeMode,
+    'profileName': profileName,
+    'profileGender': profileGender,
+    'profileAge': profileAge,
+  };
 
   AppSettings copyWith({
     bool? hapticsEnabled,
@@ -205,24 +219,23 @@ class AppSettings {
     String? profileName,
     String? profileGender,
     int? profileAge,
-  }) =>
-      AppSettings(
-        hapticsEnabled: hapticsEnabled ?? this.hapticsEnabled,
-        pulseAnimation: pulseAnimation ?? this.pulseAnimation,
-        volumeDownStop: volumeDownStop ?? this.volumeDownStop,
-        kegelModule: kegelModule ?? this.kegelModule,
-        videoModule: videoModule ?? this.videoModule,
-        debugModeEnabled: debugModeEnabled ?? this.debugModeEnabled,
-        autoStopOnExit: autoStopOnExit ?? this.autoStopOnExit,
-        accentColorValue: accentColorValue ?? this.accentColorValue,
-        burstDurationMs: burstDurationMs ?? this.burstDurationMs,
-        stopBurstDurationMs: stopBurstDurationMs ?? this.stopBurstDurationMs,
-        minTxIntervalMs: minTxIntervalMs ?? this.minTxIntervalMs,
-        appPinHash: clearPinHash ? null : (appPinHash ?? this.appPinHash),
-        biometricUnlock: biometricUnlock ?? this.biometricUnlock,
-        themeMode: themeMode ?? this.themeMode,
-        profileName: profileName ?? this.profileName,
-        profileGender: profileGender ?? this.profileGender,
-        profileAge: profileAge ?? this.profileAge,
-      );
+  }) => AppSettings(
+    hapticsEnabled: hapticsEnabled ?? this.hapticsEnabled,
+    pulseAnimation: pulseAnimation ?? this.pulseAnimation,
+    volumeDownStop: volumeDownStop ?? this.volumeDownStop,
+    kegelModule: kegelModule ?? this.kegelModule,
+    videoModule: videoModule ?? this.videoModule,
+    debugModeEnabled: debugModeEnabled ?? this.debugModeEnabled,
+    autoStopOnExit: autoStopOnExit ?? this.autoStopOnExit,
+    accentColorValue: accentColorValue ?? this.accentColorValue,
+    burstDurationMs: burstDurationMs ?? this.burstDurationMs,
+    stopBurstDurationMs: stopBurstDurationMs ?? this.stopBurstDurationMs,
+    minTxIntervalMs: minTxIntervalMs ?? this.minTxIntervalMs,
+    appPinHash: clearPinHash ? null : (appPinHash ?? this.appPinHash),
+    biometricUnlock: biometricUnlock ?? this.biometricUnlock,
+    themeMode: themeMode ?? this.themeMode,
+    profileName: profileName ?? this.profileName,
+    profileGender: profileGender ?? this.profileGender,
+    profileAge: profileAge ?? this.profileAge,
+  );
 }
