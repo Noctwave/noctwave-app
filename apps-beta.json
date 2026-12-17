@@ -7,10 +7,10 @@
       "name": "Noctwave (Dev)",
       "bundleIdentifier": "com.noctwave.noctwaveApp",
       "developerName": "Noctwave",
-      "localizedDescription": "Noctwave — офлайн-пульт для BLE-устройств через Bluetooth Advertising. Без аккаунтов, телеметрии и подписок.\n\nКанал: preview\nСборка: 1.0.0-dev.18\nОбновлено: 2026-12-17 11:47 UTC",
+      "localizedDescription": "Noctwave — офлайн-пульт для BLE-устройств через Bluetooth Advertising. Без аккаунтов, телеметрии и подписок.\n\nКанал: preview\nСборка: 1.0.0-dev.19\nОбновлено: 2026-12-17 22:00 UTC",
       "iconURL": "https://raw.githubusercontent.com/Noctwave/noctwave-app/main/docs/appicon.png",
-      "version": "1.0.0-dev.18",
-      "versionDate": "2026-12-17T11:47:41.768386+00:00",
+      "version": "1.0.0-dev.19",
+      "versionDate": "2026-12-17T22:00:14.517754+00:00",
       "downloadURL": "https://github.com/Noctwave/noctwave-app/releases/download/preview/Noctwave-preview.ipa",
       "tintColor": "6366F1",
       "channel": "preview"
