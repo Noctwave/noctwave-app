@@ -304,13 +304,14 @@ class _DevicesPageState extends State<DevicesPage> {
         crossAxisCount: 2,
         mainAxisSpacing: 12,
         crossAxisSpacing: 12,
-        mainAxisExtent: 212,
+        childAspectRatio: 1,
       ),
       itemCount: _devices.length,
       itemBuilder: (context, i) {
         final device = _devices[i];
         final accent = Theme.of(context).colorScheme.primary;
         return Card(
+          margin: EdgeInsets.zero,
           clipBehavior: Clip.antiAlias,
           child: Ink(
             decoration: BoxDecoration(
@@ -363,37 +364,16 @@ class _DevicesPageState extends State<DevicesPage> {
                     const Spacer(),
                     Text(
                       device.name,
-                      maxLines: 2,
+                      maxLines: MediaQuery.sizeOf(context).width < 360 ? 1 : 2,
                       overflow: TextOverflow.ellipsis,
                       style: Theme.of(context).textTheme.titleMedium,
                     ),
                     const SizedBox(height: 6),
-                    Wrap(
-                      spacing: 6,
-                      runSpacing: 4,
-                      children: device.channels
-                          .map(
-                            (ch) => Container(
-                              padding: const EdgeInsets.symmetric(
-                                horizontal: 8,
-                                vertical: 2,
-                              ),
-                              decoration: BoxDecoration(
-                                color: Theme.of(context).colorScheme.primary
-                                    .withValues(alpha: 0.18),
-                                borderRadius: BorderRadius.circular(8),
-                              ),
-                              child: Text(
-                                ch.name,
-                                style: TextStyle(
-                                  fontSize: 11,
-                                  color: NoctwaveColors.of(context)
-                                      .textSecondary,
-                                ),
-                              ),
-                            ),
-                          )
-                          .toList(),
+                    Text(
+                      device.activeChannels.map((ch) => ch.name).join(' · '),
+                      maxLines: 1,
+                      overflow: TextOverflow.ellipsis,
+                      style: Theme.of(context).textTheme.bodySmall,
                     ),
                   ],
                 ),

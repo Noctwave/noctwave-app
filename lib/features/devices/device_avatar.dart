@@ -41,7 +41,7 @@ void clearWhiteBorder(Uint8List rgba, int width) {
   }
 }
 
-Future<Uint8List> _thumbnail(Uint8List data) async {
+Future<Uint8List> deviceThumbnail(Uint8List data) async {
   final codec = await ui.instantiateImageCodec(
     data,
     targetWidth: 192,
@@ -86,6 +86,53 @@ Future<Uint8List> _thumbnail(Uint8List data) async {
   }
 }
 
+/// The catalog CDN can stall after its first 16 KiB. Validate each range
+/// before appending, and accept a full 200 response from other servers.
+Future<Uint8List> downloadDeviceImage(http.Client client, Uri uri) async {
+  const maxBytes = 5 * 1024 * 1024;
+  const timeout = Duration(seconds: 20);
+  final bytes = BytesBuilder(copy: false);
+  int? total;
+  String? etag;
+  do {
+    final offset = bytes.length;
+    final req = http.Request('GET', uri);
+    if (uri.host == 'image.zlmicro.com') {
+      req.headers['Range'] = 'bytes=$offset-${offset + 12287}';
+      if (etag != null) req.headers['If-Range'] = etag;
+    }
+    final response = await client.send(req).timeout(timeout);
+    int? end;
+    if (response.statusCode == 206) {
+      final match = RegExp(r'^bytes (\d+)-(\d+)/(\d+)$')
+          .firstMatch(response.headers['content-range'] ?? '');
+      if (match == null || int.parse(match[1]!) != offset) {
+        throw const FormatException();
+      }
+      end = int.parse(match[2]!);
+      total ??= int.parse(match[3]!);
+      if (total != int.parse(match[3]!) ||
+          total > maxBytes ||
+          end < offset ||
+          end >= total) {
+        throw const FormatException();
+      }
+      etag ??= response.headers['etag'];
+    } else if (response.statusCode == 200) {
+      bytes.clear();
+    } else {
+      throw HttpException('Image HTTP ${response.statusCode}');
+    }
+    await for (final chunk in response.stream.timeout(timeout)) {
+      bytes.add(chunk);
+      if (bytes.length > maxBytes) throw const FormatException();
+    }
+    if (end == null) break;
+    if (bytes.length != end + 1) throw const FormatException();
+  } while (bytes.length < total!);
+  return bytes.takeBytes();
+}
+
 Future<Uint8List> _load(String url) async {
   final uri = Uri.parse(url.trim());
   if (!['https', 'http'].contains(uri.scheme) || uri.host.isEmpty) {
@@ -95,24 +142,23 @@ Future<Uint8List> _load(String url) async {
   try {
     final dir = await getApplicationCacheDirectory();
     file = File('${dir.path}/nw-${sha256.convert(utf8.encode(url))}.png');
-    if (await file.exists()) return await file.readAsBytes();
+    if (await file.exists()) {
+      final cached = await file.readAsBytes();
+      if (cached.isNotEmpty) return cached;
+    }
   } catch (_) {
     file = null;
   }
   final client = http.Client();
   try {
-    final response = await client
-        .send(http.Request('GET', uri))
-        .timeout(const Duration(seconds: 8));
-    if (response.statusCode != 200) throw const HttpException('image');
-    final bytes = BytesBuilder(copy: false);
-    await for (final chunk in response.stream.timeout(
-      const Duration(seconds: 8),
-    )) {
-      bytes.add(chunk);
-      if (bytes.length > 5 * 1024 * 1024) throw const FormatException();
+    final data = await downloadDeviceImage(client, uri);
+    Uint8List thumb;
+    try {
+      thumb = await deviceThumbnail(data);
+    } catch (_) {
+      // A failure in background removal should not hide a valid image.
+      return data;
     }
-    final thumb = await _thumbnail(bytes.takeBytes());
     try {
       await file?.writeAsBytes(thumb);
     } on IOException {
@@ -132,17 +178,28 @@ class DeviceAvatar extends StatefulWidget {
 }
 
 class _DeviceAvatarState extends State<DeviceAvatar> {
-  late Future<Uint8List> _future = _load(widget.url);
+  Future<Uint8List> _fetch(String url) async {
+    try {
+      return await _load(url);
+    } catch (_) {
+      if (!mounted || widget.url != url) rethrow;
+      await Future<void>.delayed(const Duration(seconds: 1));
+      if (!mounted || widget.url != url) rethrow;
+      return _load(url);
+    }
+  }
+
+  late Future<Uint8List> _future = _fetch(widget.url);
   @override
   void didUpdateWidget(DeviceAvatar oldWidget) {
     super.didUpdateWidget(oldWidget);
-    if (widget.url != oldWidget.url) _future = _load(widget.url);
+    if (widget.url != oldWidget.url) _future = _fetch(widget.url);
   }
 
   @override
   Widget build(BuildContext context) {
     final color = Theme.of(context).colorScheme.primary;
-    final fallback = Icon(Icons.toys_outlined, color: color, size: 28);
+    final fallback = Icon(Icons.graphic_eq_rounded, color: color, size: 28);
     return Container(
       width: 52,
       height: 52,
@@ -157,7 +214,15 @@ class _DeviceAvatarState extends State<DeviceAvatar> {
               future: _future,
               builder: (ctx, snapshot) {
                 if (snapshot.connectionState != ConnectionState.done) {
-                  return fallback;
+                  return Center(
+                    child: SizedBox.square(
+                      dimension: 20,
+                      child: CircularProgressIndicator(
+                        strokeWidth: 2,
+                        color: color,
+                      ),
+                    ),
+                  );
                 }
                 if (snapshot.hasData) {
                   return Image.memory(
@@ -168,8 +233,8 @@ class _DeviceAvatarState extends State<DeviceAvatar> {
                 }
                 return IconButton(
                   tooltip: 'Загрузить снова',
-                  onPressed: () => setState(() => _future = _load(widget.url)),
-                  icon: const Icon(Icons.refresh),
+                  onPressed: () => setState(() => _future = _fetch(widget.url)),
+                  icon: fallback,
                 );
               },
             ),

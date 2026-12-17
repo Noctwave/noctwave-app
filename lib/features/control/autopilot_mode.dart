@@ -1,3 +1,4 @@
+import 'dart:math' as math;
 import 'dart:async';
 
 import 'package:material_ui/material_ui.dart';
@@ -27,7 +28,19 @@ class _AutopilotModeState extends State<AutopilotMode> {
 
   bool _running = false;
   Timer? _timer;
-  AutopilotShape _generator = shapeByName('wave');
+  double _variation = .15;
+  int _seed = math.Random().nextInt(1 << 30);
+  double _sample(int ms) {
+    final t = ms / 800;
+    double noise(int i) => math.Random(_seed + i).nextDouble() * 2 - 1;
+    final delta =
+        noise(t.floor()) * (1 - t % 1) + noise(t.floor() + 1) * (t % 1);
+    final base = _shape == 'chaos'
+        ? math.Random(_seed + ms ~/ 400).nextDouble()
+        : shapeByName(_shape).sample(ms, min: 0, max: 1, tempo: _tempo);
+    return _min + (_max - _min) * (base + delta * _variation).clamp(0, 1);
+  }
+
   int _tMs = 0;
 
   @override
@@ -40,14 +53,12 @@ class _AutopilotModeState extends State<AutopilotMode> {
     setState(() => _running = !_running);
     if (_running) {
       _tMs = 0;
-      _generator = shapeByName(_shape);
+      _seed = math.Random().nextInt(1 << 30);
       _timer?.cancel();
       // 5 Гц — внутри допустимого диапазона троттлинга (ТЗ 5.4.2).
       _timer = Timer.periodic(const Duration(milliseconds: 200), (_) {
         _tMs += 200;
-        widget.onSample(
-          _generator.sample(_tMs, min: _min, max: _max, tempo: _tempo),
-        );
+        widget.onSample(_sample(_tMs));
         if (mounted) setState(() {});
       });
     } else {
@@ -88,6 +99,13 @@ class _AutopilotModeState extends State<AutopilotMode> {
         _rangeSlider(),
         const SizedBox(height: 8),
         _tempoSlider(),
+        Text('Случайность · ${(_variation * 100).round()}%'),
+        Slider(
+          value: _variation,
+          max: .5,
+          divisions: 10,
+          onChanged: (v) => setState(() => _variation = v),
+        ),
         const SizedBox(height: 16),
       ],
     );
@@ -95,13 +113,10 @@ class _AutopilotModeState extends State<AutopilotMode> {
 
   Widget _preview() {
     final accent = Theme.of(context).colorScheme.primary;
-    final shape = shapeByName(_shape);
+
     // Sample a separate generator so the preview never changes the output.
     final t = _running ? _tMs : 0;
-    final levels = [
-      for (var i = 0; i < 48; i++)
-        shape.sample(t + i * 80, min: _min, max: _max, tempo: _tempo),
-    ];
+    final levels = [for (var i = 0; i < 48; i++) _sample(t + i * 80)];
     return Container(
       padding: const EdgeInsets.all(16),
       decoration: BoxDecoration(
@@ -135,7 +150,6 @@ class _AutopilotModeState extends State<AutopilotMode> {
     selected: _shape == id,
     onSelected: (_) => setState(() {
       _shape = id;
-      _generator = shapeByName(id);
     }),
   );
 

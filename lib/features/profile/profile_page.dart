@@ -4,12 +4,12 @@ import 'package:material_ui/material_ui.dart';
 
 import '../../core/storage/local_store.dart';
 import '../../core/storage/settings_controller.dart';
-import '../../core/theme/noctwave_theme.dart';
+
 import 'settings_page.dart';
 
 /// Вкладка «Профиль» — личный профиль пользователя: имя, пол, возраст,
 /// сводка по устройствам и ритмам. Настройки вынесены на подстраницу.
-/// Внизу — копирайт и версия (5 тапов по версии = Debug Mode).
+/// Пять нажатий на версию в «О программе» включают режим разработчика.
 class ProfilePage extends StatefulWidget {
   const ProfilePage({super.key, required this.controller});
 
@@ -36,65 +36,63 @@ class _ProfilePageState extends State<ProfilePage> {
     }
   }
 
-  Future<void> _editName() async {
-    final controller = TextEditingController(text: _settings.profileName);
-    final name = await showDialog<String>(
-      context: context,
-      builder: (dialogContext) => AlertDialog(
-        title: const Text('Имя'),
-        content: TextField(controller: controller, autofocus: true),
-        actions: <Widget>[
-          TextButton(
-            onPressed: () => Navigator.pop(dialogContext),
-            child: const Text('Отмена'),
-          ),
-          FilledButton(
-            onPressed: () =>
-                Navigator.pop(dialogContext, controller.text.trim()),
-            child: const Text('Сохранить'),
-          ),
-        ],
+  Future<void> _editProfile() async {
+    final result = await Navigator.of(context).push<(String, String, int)>(
+      MaterialPageRoute(builder: (_) => _ProfileEditor(initial: _settings)),
+    );
+    if (result == null || !mounted) return;
+    await _update(
+      _settings.copyWith(
+        profileName: result.$1,
+        profileGender: result.$2,
+        profileAge: result.$3,
       ),
     );
-    if (name == null || name.isEmpty) return;
-    await _update(_settings.copyWith(profileName: name));
   }
 
-  Future<void> _editAge() async {
-    final controller = TextEditingController(
-      text: _settings.profileAge.toString(),
-    );
-    final age = await showDialog<int>(
+  void _about() {
+    showModalBottomSheet<void>(
       context: context,
-      builder: (dialogContext) => AlertDialog(
-        title: const Text('Возраст'),
-        content: TextField(
-          controller: controller,
-          autofocus: true,
-          keyboardType: TextInputType.number,
+      showDragHandle: true,
+      builder: (ctx) => SafeArea(
+        child: SingleChildScrollView(
+          padding: const EdgeInsets.fromLTRB(24, 0, 24, 28),
+          child: Column(
+            children: [
+              Icon(
+                Icons.graphic_eq_rounded,
+                size: 54,
+                color: Theme.of(ctx).colorScheme.primary,
+              ),
+              GestureDetector(
+                onTap: _onVersionTap,
+                child: Padding(
+                  padding: const EdgeInsets.all(14),
+                  child: Text(
+                    'Noctwave 1.0.0',
+                    style: Theme.of(ctx).textTheme.titleLarge,
+                  ),
+                ),
+              ),
+              const Text(
+                'Управление по Bluetooth без аккаунта. Профили и ритмы хранятся на телефоне. Интернет нужен для поиска модели и загрузки фото.',
+                textAlign: TextAlign.center,
+              ),
+              const SizedBox(height: 12),
+              TextButton(
+                onPressed: () =>
+                    showLicensePage(context: ctx, applicationName: 'Noctwave'),
+                child: const Text('Лицензии'),
+              ),
+            ],
+          ),
         ),
-        actions: <Widget>[
-          TextButton(
-            onPressed: () => Navigator.pop(dialogContext),
-            child: const Text('Отмена'),
-          ),
-          FilledButton(
-            onPressed: () => Navigator.pop(
-              dialogContext,
-              int.tryParse(controller.text.trim()),
-            ),
-            child: const Text('Сохранить'),
-          ),
-        ],
       ),
     );
-    if (age == null || age < 1 || age > 120) return;
-    await _update(_settings.copyWith(profileAge: age));
   }
 
   @override
   Widget build(BuildContext context) {
-    final colors = NoctwaveColors.of(context);
     final scheme = Theme.of(context).colorScheme;
     return ListenableBuilder(
       listenable: widget.controller,
@@ -145,13 +143,15 @@ class _ProfilePageState extends State<ProfilePage> {
                               overflow: TextOverflow.ellipsis,
                               style: Theme.of(context).textTheme.titleLarge,
                             ),
-                            const Text('Локальный профиль'),
+                            Text(
+                              '${_settings.profileGender} · ${_settings.profileAge} ${_years(_settings.profileAge)}',
+                            ),
                           ],
                         ),
                       ),
                       IconButton(
-                        tooltip: 'Изменить имя',
-                        onPressed: _editName,
+                        tooltip: 'Редактировать профиль',
+                        onPressed: _editProfile,
                         icon: const Icon(Icons.edit_outlined),
                       ),
                     ],
@@ -175,81 +175,127 @@ class _ProfilePageState extends State<ProfilePage> {
             const SizedBox(height: 18),
             Card(
               child: Column(
-                children: <Widget>[
+                children: [
                   ListTile(
-                    leading: Icon(
-                      Icons.wc_outlined,
-                      color: colors.textSecondary,
-                    ),
-                    title: const Text('Пол'),
-                    trailing: SegmentedButton<String>(
-                      segments: const <ButtonSegment<String>>[
-                        ButtonSegment(value: 'Мужской', label: Text('М')),
-                        ButtonSegment(value: 'Женский', label: Text('Ж')),
-                      ],
-                      selected: <String>{_settings.profileGender},
-                      onSelectionChanged: (s) => unawaited(
-                        _update(_settings.copyWith(profileGender: s.first)),
+                    leading: const Icon(Icons.tune_rounded),
+                    title: const Text('Настройки'),
+                    trailing: const Icon(Icons.chevron_right_rounded),
+                    onTap: () => Navigator.of(context).push(
+                      MaterialPageRoute<void>(
+                        builder: (_) =>
+                            SettingsPage(controller: widget.controller),
                       ),
                     ),
-                    onTap: null,
                   ),
-                  Divider(height: 1, color: colors.outline),
+                  const Divider(height: 1, indent: 54),
                   ListTile(
-                    leading: Icon(
-                      Icons.cake_outlined,
-                      color: colors.textSecondary,
-                    ),
-                    title: const Text('Возраст'),
-                    trailing: Text(
-                      '${_settings.profileAge}',
-                      style: TextStyle(color: colors.textSecondary),
-                    ),
-                    onTap: () => unawaited(_editAge()),
+                    leading: const Icon(Icons.info_outline_rounded),
+                    title: const Text('О программе'),
+                    trailing: const Icon(Icons.chevron_right_rounded),
+                    onTap: _about,
                   ),
                 ],
               ),
             ),
-            const SizedBox(height: 16),
-            // Кнопка перехода в настройки.
-            FilledButton.icon(
-              icon: const Icon(Icons.settings_outlined),
-              label: const Text('Настройки приложения'),
-              onPressed: () {
-                Navigator.of(context).push(
-                  MaterialPageRoute<void>(
-                    builder: (_) => SettingsPage(controller: widget.controller),
-                  ),
-                );
-              },
-            ),
-            const SizedBox(height: 32),
-            // Копирайт и версия внизу.
-            Center(
-              child: Column(
-                children: <Widget>[
-                  GestureDetector(
-                    onTap: _onVersionTap,
-                    child: Text(
-                      'Noctwave 1.0.0',
-                      style: TextStyle(
-                        color: colors.textSecondary,
-                        fontSize: 13,
-                      ),
-                    ),
-                  ),
-                  const SizedBox(height: 4),
-                  Text(
-                    '© 2026 Noctwave. Offline-first, без телеметрии.',
-                    style: TextStyle(color: colors.textSecondary, fontSize: 11),
-                  ),
-                ],
-              ),
-            ),
-            const SizedBox(height: 16),
           ],
         ),
       ),
     );
   }
+}
+
+String _years(int age) {
+  if (age % 100 >= 11 && age % 100 <= 14) return 'лет';
+  return switch (age % 10) {
+    1 => 'год',
+    2 || 3 || 4 => 'года',
+    _ => 'лет',
+  };
+}
+
+class _ProfileEditor extends StatefulWidget {
+  const _ProfileEditor({required this.initial});
+  final AppSettings initial;
+  @override
+  State<_ProfileEditor> createState() => _ProfileEditorState();
+}
+
+class _ProfileEditorState extends State<_ProfileEditor> {
+  final form = GlobalKey<FormState>();
+  late String name = widget.initial.profileName;
+  late String gender = widget.initial.profileGender;
+  late int age = widget.initial.profileAge;
+  @override
+  Widget build(BuildContext context) => Scaffold(
+    appBar: AppBar(title: const Text('Редактировать профиль')),
+    body: SafeArea(
+      child: Form(
+        key: form,
+        child: ListView(
+          padding: const EdgeInsets.all(20),
+          children: [
+            Center(
+              child: CircleAvatar(
+                radius: 38,
+                child: Text(
+                  name.trim().characters.firstOrNull?.toUpperCase() ?? '♪',
+                  style: Theme.of(context).textTheme.headlineMedium,
+                ),
+              ),
+            ),
+            const SizedBox(height: 28),
+            TextFormField(
+              initialValue: name,
+              maxLength: 40,
+              textCapitalization: TextCapitalization.words,
+              decoration: const InputDecoration(
+                labelText: 'Имя',
+                prefixIcon: Icon(Icons.person_outline),
+              ),
+              onChanged: (v) => setState(() => name = v),
+              validator: (v) =>
+                  v == null || v.trim().isEmpty ? 'Введите имя' : null,
+            ),
+            const SizedBox(height: 12),
+            const Text('Пол'),
+            const SizedBox(height: 8),
+            SegmentedButton<String>(
+              showSelectedIcon: false,
+              segments: const [
+                ButtonSegment(value: 'Мужской', label: Text('Мужской')),
+                ButtonSegment(value: 'Женский', label: Text('Женский')),
+              ],
+              selected: {gender},
+              onSelectionChanged: (v) => setState(() => gender = v.first),
+            ),
+            const SizedBox(height: 22),
+            TextFormField(
+              initialValue: age.toString(),
+              keyboardType: TextInputType.number,
+              decoration: const InputDecoration(
+                labelText: 'Возраст',
+                prefixIcon: Icon(Icons.cake_outlined),
+              ),
+              validator: (v) {
+                final n = int.tryParse(v?.trim() ?? '');
+                return n == null || n < 1 || n > 120
+                    ? 'Введите возраст от 1 до 120'
+                    : null;
+              },
+              onSaved: (v) => age = int.parse(v!.trim()),
+            ),
+            const SizedBox(height: 28),
+            FilledButton(
+              onPressed: () {
+                if (!form.currentState!.validate()) return;
+                form.currentState!.save();
+                Navigator.pop(context, (name.trim(), gender, age));
+              },
+              child: const Text('Сохранить'),
+            ),
+          ],
+        ),
+      ),
+    ),
+  );
 }

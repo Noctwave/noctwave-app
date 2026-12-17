@@ -21,20 +21,20 @@ class PresetCommand {
   final bool isCustom;
 
   factory PresetCommand.fromJson(Map<String, dynamic> json) => PresetCommand(
-        id: json['id'] as String,
-        label: json['label'] as String,
-        cmdHex: json['cmdHex'] as String,
-        icon: (json['icon'] as String?) ?? 'spark',
-        isCustom: (json['isCustom'] as bool?) ?? false,
-      );
+    id: json['id'] as String,
+    label: json['label'] as String,
+    cmdHex: json['cmdHex'] as String,
+    icon: (json['icon'] as String?) ?? 'spark',
+    isCustom: (json['isCustom'] as bool?) ?? false,
+  );
 
   Map<String, dynamic> toJson() => <String, dynamic>{
-        'id': id,
-        'label': label,
-        'cmdHex': cmdHex,
-        'icon': icon,
-        'isCustom': isCustom,
-      };
+    'id': id,
+    'label': label,
+    'cmdHex': cmdHex,
+    'icon': icon,
+    'isCustom': isCustom,
+  };
 }
 
 /// Канал устройства: ступени интенсивности и набор пресетов (ТЗ 6.2).
@@ -59,28 +59,28 @@ class DeviceChannel {
   final List<PresetCommand> presets;
 
   factory DeviceChannel.fromJson(Map<String, dynamic> json) => DeviceChannel(
-        id: json['id'] as String,
-        name: json['name'] as String,
-        type: ChannelType.values.firstWhere(
-          (t) => t.name == (json['type'] as String? ?? 'vibrate'),
-          orElse: () => ChannelType.vibrate,
-        ),
-        stopCmdHex: json['stopCmdHex'] as String,
-        intensityStepsHex:
-            (json['intensityStepsHex'] as List<dynamic>).cast<String>(),
-        presets: ((json['presets'] as List<dynamic>?) ?? <dynamic>[])
-            .map((e) => PresetCommand.fromJson(e as Map<String, dynamic>))
-            .toList(),
-      );
+    id: json['id'] as String,
+    name: json['name'] as String,
+    type: ChannelType.values.firstWhere(
+      (t) => t.name == (json['type'] as String? ?? 'vibrate'),
+      orElse: () => ChannelType.vibrate,
+    ),
+    stopCmdHex: json['stopCmdHex'] as String,
+    intensityStepsHex: (json['intensityStepsHex'] as List<dynamic>)
+        .cast<String>(),
+    presets: ((json['presets'] as List<dynamic>?) ?? <dynamic>[])
+        .map((e) => PresetCommand.fromJson(e as Map<String, dynamic>))
+        .toList(),
+  );
 
   Map<String, dynamic> toJson() => <String, dynamic>{
-        'id': id,
-        'name': name,
-        'type': type.name,
-        'stopCmdHex': stopCmdHex,
-        'intensityStepsHex': intensityStepsHex,
-        'presets': presets.map((p) => p.toJson()).toList(),
-      };
+    'id': id,
+    'name': name,
+    'type': type.name,
+    'stopCmdHex': stopCmdHex,
+    'intensityStepsHex': intensityStepsHex,
+    'presets': presets.map((p) => p.toJson()).toList(),
+  };
 }
 
 /// Профиль устройства (ТЗ 6.2, модель `DeviceProfile`).
@@ -93,6 +93,7 @@ class DeviceProfile {
     required this.channels,
     this.modeOrder = const [],
     this.hiddenModes = const [],
+    this.hideSecondChannel = false,
     this.barcode,
     this.localImagePath,
     this.createdAt,
@@ -101,6 +102,9 @@ class DeviceProfile {
   final String id;
   final List<String> modeOrder;
   final List<String> hiddenModes;
+  final bool hideSecondChannel;
+  List<DeviceChannel> get activeChannels =>
+      hideSecondChannel && channels.length == 2 ? [channels.first] : channels;
   final String? barcode;
   final String name;
   final String? localImagePath;
@@ -116,39 +120,39 @@ class DeviceProfile {
   final DateTime? createdAt;
 
   factory DeviceProfile.fromJson(Map<String, dynamic> json) => DeviceProfile(
-        id: json['id'] as String,
-        modeOrder: (json['modeOrder'] as List?)?.cast<String>() ?? const [],
-        hiddenModes: (json['hiddenModes'] as List?)?.cast<String>() ?? const [],
-        barcode: json['barcode'] as String?,
-        name: json['name'] as String,
-        localImagePath: json['localImagePath'] as String?,
-        broadcastPrefixHex: json['broadcastPrefixHex'] as String,
-        manufacturerId: (json['manufacturerId'] as num?)?.toInt() ?? 0xFF,
-        channels: ((json['channels'] as List<dynamic>?) ?? <dynamic>[])
-            .map((e) => DeviceChannel.fromJson(e as Map<String, dynamic>))
-            .toList(),
-        createdAt: json['createdAt'] == null
-            ? null
-            : DateTime.tryParse(json['createdAt'] as String),
-      );
+    id: json['id'] as String,
+    modeOrder: (json['modeOrder'] as List?)?.cast<String>() ?? const [],
+    hideSecondChannel: json['hideSecondChannel'] == true,
+    hiddenModes: (json['hiddenModes'] as List?)?.cast<String>() ?? const [],
+    barcode: json['barcode'] as String?,
+    name: json['name'] as String,
+    localImagePath: json['localImagePath'] as String?,
+    broadcastPrefixHex: json['broadcastPrefixHex'] as String,
+    manufacturerId: (json['manufacturerId'] as num?)?.toInt() ?? 0xFF,
+    channels: ((json['channels'] as List<dynamic>?) ?? <dynamic>[])
+        .map((e) => DeviceChannel.fromJson(e as Map<String, dynamic>))
+        .toList(),
+    createdAt: json['createdAt'] == null
+        ? null
+        : DateTime.tryParse(json['createdAt'] as String),
+  );
 
   Map<String, dynamic> toJson() => <String, dynamic>{
-        'id': id,
-        if (modeOrder.isNotEmpty) 'modeOrder': modeOrder,
-        if (hiddenModes.isNotEmpty) 'hiddenModes': hiddenModes,
-        if (barcode != null) 'barcode': barcode,
-        'name': name,
-        if (localImagePath != null) 'localImagePath': localImagePath,
-        'broadcastPrefixHex': broadcastPrefixHex,
-        'manufacturerId': manufacturerId,
-        'channels': channels.map((c) => c.toJson()).toList(),
-        if (createdAt != null)
-          'createdAt': createdAt!.toUtc().toIso8601String(),
-      };
+    'id': id,
+    if (modeOrder.isNotEmpty) 'modeOrder': modeOrder,
+    if (hideSecondChannel) 'hideSecondChannel': true,
+    if (hiddenModes.isNotEmpty) 'hiddenModes': hiddenModes,
+    if (barcode != null) 'barcode': barcode,
+    'name': name,
+    if (localImagePath != null) 'localImagePath': localImagePath,
+    'broadcastPrefixHex': broadcastPrefixHex,
+    'manufacturerId': manufacturerId,
+    'channels': channels.map((c) => c.toJson()).toList(),
+    if (createdAt != null) 'createdAt': createdAt!.toUtc().toIso8601String(),
+  };
 
   /// Первый канал (для одноканальных устройств).
-  DeviceChannel? get primaryChannel =>
-      channels.isEmpty ? null : channels.first;
+  DeviceChannel? get primaryChannel => channels.isEmpty ? null : channels.first;
 }
 
 /// Событие записанного ритма: `(atMs, channelId, cmdHex)` (ТЗ 6.2).
@@ -164,16 +168,16 @@ class PatternEvent {
   final String cmdHex;
 
   factory PatternEvent.fromJson(Map<String, dynamic> json) => PatternEvent(
-        atMs: (json['atMs'] as num).toInt(),
-        channelId: json['channelId'] as String,
-        cmdHex: json['cmdHex'] as String,
-      );
+    atMs: (json['atMs'] as num).toInt(),
+    channelId: json['channelId'] as String,
+    cmdHex: json['cmdHex'] as String,
+  );
 
   Map<String, dynamic> toJson() => <String, dynamic>{
-        'atMs': atMs,
-        'channelId': channelId,
-        'cmdHex': cmdHex,
-      };
+    'atMs': atMs,
+    'channelId': channelId,
+    'cmdHex': cmdHex,
+  };
 }
 
 /// Записанный паттерн — «Ритм» (ТЗ 6.2, модель `RecordedPattern`).
@@ -204,12 +208,12 @@ class RecordedPattern {
       );
 
   Map<String, dynamic> toJson() => <String, dynamic>{
-        'id': id,
-        'name': name,
-        'deviceId': deviceId,
-        'durationMs': durationMs,
-        'events': events.map((e) => e.toJson()).toList(),
-      };
+    'id': id,
+    'name': name,
+    'deviceId': deviceId,
+    'durationMs': durationMs,
+    'events': events.map((e) => e.toJson()).toList(),
+  };
 }
 
 /// Полный экспорт/импорт локальной базы (ТЗ 3.2.5 «Данные»).
@@ -227,20 +231,20 @@ class AppBackup {
   static const int schemaVersion = 1;
 
   factory AppBackup.fromJson(Map<String, dynamic> json) => AppBackup(
-        version: (json['version'] as num?)?.toInt() ?? schemaVersion,
-        devices: ((json['devices'] as List<dynamic>?) ?? <dynamic>[])
-            .map((e) => DeviceProfile.fromJson(e as Map<String, dynamic>))
-            .toList(),
-        patterns: ((json['patterns'] as List<dynamic>?) ?? <dynamic>[])
-            .map((e) => RecordedPattern.fromJson(e as Map<String, dynamic>))
-            .toList(),
-      );
+    version: (json['version'] as num?)?.toInt() ?? schemaVersion,
+    devices: ((json['devices'] as List<dynamic>?) ?? <dynamic>[])
+        .map((e) => DeviceProfile.fromJson(e as Map<String, dynamic>))
+        .toList(),
+    patterns: ((json['patterns'] as List<dynamic>?) ?? <dynamic>[])
+        .map((e) => RecordedPattern.fromJson(e as Map<String, dynamic>))
+        .toList(),
+  );
 
   Map<String, dynamic> toJson() => <String, dynamic>{
-        'version': version,
-        'devices': devices.map((d) => d.toJson()).toList(),
-        'patterns': patterns.map((p) => p.toJson()).toList(),
-      };
+    'version': version,
+    'devices': devices.map((d) => d.toJson()).toList(),
+    'patterns': patterns.map((p) => p.toJson()).toList(),
+  };
 
   String encode() => const JsonEncoder.withIndent('  ').convert(toJson());
 

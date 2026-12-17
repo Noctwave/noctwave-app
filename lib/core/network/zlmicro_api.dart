@@ -105,7 +105,7 @@ class ZlmicroApi {
     // иначе подбираем проверенное семейство по эфирному префиксу.
     final family = KnownDevices.byPrefix(airPrefix);
     final channels = rawBytes.length == 5
-        ? KnownDevices.channelsFromRawPrefix(rawBytes)
+        ? KnownDevices.importedChannels(rawBytes, data['ClassicId'])
         : (family?.channels ??
               KnownDevices.channelsFromRawPrefix(KnownDevices.rawWbMse));
 

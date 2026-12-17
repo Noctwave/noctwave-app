@@ -5,6 +5,24 @@ import 'package:noctwave_app/core/data/known_devices.dart';
 import 'package:noctwave_app/core/network/zlmicro_api.dart';
 
 void main() {
+  test('ClassicId разделяет программы пульта и мощность', () {
+    final raw = KnownDevices.rawWbMse;
+    final single = KnownDevices.importedChannels(raw, [
+      {'Id': 1},
+    ]).single;
+    expect(single.presets.first.cmdHex, KnownDevices.airCommand(raw, 1));
+    expect(single.intensityStepsHex[1], KnownDevices.airCommand(raw, 0x11));
+    final dual = KnownDevices.importedChannels(raw, [
+      {'Id': '3'},
+    ]);
+    expect(dual.first.presets.last.cmdHex, KnownDevices.airCommand(raw, 0x39));
+    expect(dual.last.presets.last.cmdHex, KnownDevices.airCommand(raw, 0x49));
+    expect(
+      dual.first.intensityStepsHex.last,
+      KnownDevices.airCommand(raw, 0x33),
+    );
+  });
+
   group('CommandBytes — байты команд из декомпиля 4.2.6', () {
     test('режимы 1..9 = 0x11..0x19', () {
       expect(CommandBytes.mode(1), 0x11);

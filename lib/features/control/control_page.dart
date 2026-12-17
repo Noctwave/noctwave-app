@@ -17,6 +17,7 @@ import '../../core/system/lifecycle_watcher.dart';
 import '../../core/system/system_controls.dart';
 import '../../core/theme/noctwave_theme.dart';
 import 'autopilot_mode.dart';
+import 'ai_mode.dart';
 import 'gesture_mode.dart';
 import 'kegel_mode.dart';
 import 'media_mode.dart';
@@ -94,6 +95,7 @@ class _ControlPageState extends State<ControlPage> {
     'Жест',
     'Ритмы',
     'Автопилот',
+    'ИИ-пилот',
     'Сенсоры',
     'Микрофон',
     'Медиа',
@@ -189,7 +191,7 @@ class _ControlPageState extends State<ControlPage> {
   }
 
   DeviceChannel? get _channel {
-    final channels = widget.device.channels;
+    final channels = _profile.activeChannels;
     if (channels.isEmpty) return null;
     return channels[_channelIndex.clamp(0, channels.length - 1)];
   }
@@ -257,7 +259,7 @@ class _ControlPageState extends State<ControlPage> {
       return;
     }
     _startSession();
-    for (final ch in widget.device.channels) {
+    for (final ch in _profile.activeChannels) {
       final cmd = TxScheduler.quantize(
         u: u,
         intensityStepsHex: ch.intensityStepsHex,
@@ -274,6 +276,7 @@ class _ControlPageState extends State<ControlPage> {
   /// Команда конкретного канала из жеста (2D) или плеера ритмов.
   void _sendChannel(String channelId, String cmdHex) {
     if (_leaving || !mounted) return;
+    if (!_profile.activeChannels.any((c) => c.id == channelId)) return;
     _startSession();
     _recorder.record(channelId, cmdHex);
     _channelCommands[channelId] = cmdHex;
@@ -294,14 +297,14 @@ class _ControlPageState extends State<ControlPage> {
   late final bool _standard =
       widget.device.broadcastPrefixHex ==
           KnownDevices.airPrefix(KnownDevices.rawWbMse) &&
-      widget.device.channels.length == 1 &&
+      _profile.activeChannels.length == 1 &&
       listEquals(
-        widget.device.channels.first.intensityStepsHex,
+        _profile.activeChannels.first.intensityStepsHex,
         KnownDevices.allSteps,
       );
 
   String _gestureCommand(GestureSample sample, int i) {
-    final channel = widget.device.channels[i];
+    final channel = _profile.activeChannels[i];
     if (_standard && !sample.xy) {
       if (sample.gear < 10) return channel.intensityStepsHex[sample.gear];
       return KnownDevices.airCommand(KnownDevices.rawWbMse, CommandBytes.other);
@@ -314,17 +317,16 @@ class _ControlPageState extends State<ControlPage> {
   }
 
   void _gestureSample(GestureSample sample) {
-    for (final (i, ch) in widget.device.channels.indexed) {
+    for (final (i, ch) in _profile.activeChannels.indexed) {
       final cmd = _gestureCommand(sample, i);
       if (_channelCommands[ch.id] != cmd) _sendChannel(ch.id, cmd);
     }
   }
 
   void _stopOutput() {
-    for (final ch in widget.device.channels) {
+    for (final ch in _profile.activeChannels) {
       _recorder.record(ch.id, ch.stopCmdHex);
     }
-    _boost = null;
     _channelCommands.clear();
     unawaited(_mixer.stopAll());
     setState(() {
@@ -404,7 +406,7 @@ class _ControlPageState extends State<ControlPage> {
     final events = <PatternEvent>[];
     final last = <String, String>{};
     for (final sample in samples) {
-      for (final (i, ch) in widget.device.channels.indexed) {
+      for (final (i, ch) in _profile.activeChannels.indexed) {
         final cmd = _gestureCommand(sample, i);
         if (last[ch.id] == cmd) continue;
         last[ch.id] = cmd;
@@ -435,8 +437,7 @@ class _ControlPageState extends State<ControlPage> {
   Future<void> _emergencyStop() async {
     // Один тактильный импульс на СТОП (без двойной вибрации).
     _haptic(HapticFeedbackType.heavy);
-    _boost = null;
-    for (final ch in widget.device.channels) {
+    for (final ch in _profile.activeChannels) {
       _recorder.record(ch.id, ch.stopCmdHex);
     }
     // Invalidate callbacks synchronously, before awaiting any BLE operation.
@@ -449,31 +450,6 @@ class _ControlPageState extends State<ControlPage> {
       _sessionTicker = null;
     });
     await _mixer.stopAll();
-  }
-
-  (DeviceChannel, String?)? _boost;
-  Future<void> _holdBoostStart() async {
-    final channel = _channel;
-    if (channel == null) return;
-    _boost = (channel, _channelCommands[channel.id]);
-    _haptic(HapticFeedbackType.medium);
-    await _sendCommand(channel.intensityStepsHex.last);
-  }
-
-  Future<void> _holdBoostRelease() async {
-    final previous = _boost;
-    _boost = null;
-    if (previous == null || _leaving || !mounted) return;
-    final (channel, cmd) = previous;
-    if (cmd != null) {
-      _sendChannel(channel.id, cmd);
-    } else if (_channelCommands.length == 1) {
-      _stopOutput();
-    } else {
-      _recorder.record(channel.id, channel.stopCmdHex);
-      _mixer.stopChannel(channel.id);
-      setState(() => _channelCommands.remove(channel.id));
-    }
   }
 
   void _exitControl() => Navigator.of(context).maybePop();
@@ -523,7 +499,7 @@ class _ControlPageState extends State<ControlPage> {
                   children: <Widget>[
                     if (_showBackgroundHint) _backgroundHintBar(),
                     _modeChips(),
-                    if (widget.device.channels.length > 1 &&
+                    if (_profile.activeChannels.length > 1 &&
                         _modes[_modeIndex] == 'Пульт')
                       _channelTabs(),
                     Expanded(
@@ -651,11 +627,16 @@ class _ControlPageState extends State<ControlPage> {
   }
 
   Future<void> _copyChannels() async {
-    final dual = KnownDevices.dualMotor().channels;
+    final raw = KnownDevices.rawWbMse;
+    final dual = [
+      KnownDevices.remoteChannel(raw, bank: 0x30),
+      KnownDevices.remoteChannel(raw, bank: 0x40),
+    ];
     final options = {
-      'Общий · 11–19': KnownDevices.singleMotor().channels,
-      'Толчки · 31–39': [dual.first],
-      'Вибрация · 41–49': [dual.last],
+      'Пульт · 01–09': [KnownDevices.remoteChannel(raw)],
+      'Мощность · 11–19': KnownDevices.singleMotor().channels,
+      'Канал 1 · 31–39': [dual.first],
+      'Канал 2 · 41–49': [dual.last],
       'Оба канала': dual,
     };
     final name = await showModalBottomSheet<String>(
@@ -694,6 +675,7 @@ class _ControlPageState extends State<ControlPage> {
   Future<void> _editModes() async {
     final order = [..._order];
     final hidden = {..._hidden};
+    var hideSecond = _profile.hideSecondChannel;
     if (order.every(hidden.contains)) hidden.remove(order.first);
     final apply = await showModalBottomSheet<bool>(
       context: context,
@@ -714,10 +696,18 @@ class _ControlPageState extends State<ControlPage> {
                         ..clear()
                         ..addAll(_available);
                       hidden.clear();
+                      hideSecond = false;
                     }),
                     child: const Text('Сбросить'),
                   ),
                 ),
+                if (_profile.channels.length == 2)
+                  SwitchListTile(
+                    title: const Text('Показывать второй канал'),
+                    subtitle: Text(_profile.channels.last.name),
+                    value: !hideSecond,
+                    onChanged: (value) => update(() => hideSecond = !value),
+                  ),
                 Expanded(
                   child: ReorderableListView.builder(
                     buildDefaultDragHandles: false,
@@ -770,13 +760,21 @@ class _ControlPageState extends State<ControlPage> {
     );
     if (apply != true || !mounted) return;
     final current = _modes[_modeIndex];
-    if (hidden.contains(current) && _mixer.isRunning) _stopOutput();
+    final changed = hideSecond != _profile.hideSecondChannel;
+    if ((changed || hidden.contains(current)) && _mixer.isRunning) {
+      _stopOutput();
+    }
     setState(() {
+      if (changed) {
+        _generation++;
+        _channelIndex = 0;
+      }
       _order = order;
       _hidden = hidden;
       _modeIndex = hidden.contains(current) ? 0 : _modes.indexOf(current);
       _profile = DeviceProfile.fromJson(
         _profile.toJson()
+          ..['hideSecondChannel'] = hideSecond
           ..['modeOrder'] = order
           ..['hiddenModes'] = hidden.toList(),
       );
@@ -893,7 +891,7 @@ class _ControlPageState extends State<ControlPage> {
         return _remoteMode();
       case 'Жест':
         return GestureMode(
-          dual: widget.device.channels.length == 2,
+          dual: _profile.activeChannels.length == 2,
           onSample: (sample) {
             if (active()) _gestureSample(sample);
           },
@@ -911,6 +909,16 @@ class _ControlPageState extends State<ControlPage> {
                   if (active()) _sendPatternCommand(channelId, cmdHex);
                 },
               );
+      case 'ИИ-пилот':
+        return AiMode(
+          channels: _profile.activeChannels,
+          send: (id, cmd) {
+            if (active()) _sendChannel(id, cmd);
+          },
+          stop: () {
+            if (active()) _stopOutput();
+          },
+        );
       case 'Автопилот':
         return AutopilotMode(onSample: sendU);
       case 'Сенсоры':
@@ -940,6 +948,7 @@ class _ControlPageState extends State<ControlPage> {
     'Сенсоры': Icons.vibration_rounded,
     'Микрофон': Icons.mic_none_rounded,
     'Медиа': Icons.play_circle_outline_rounded,
+    'ИИ-пилот': Icons.auto_awesome_rounded,
     'Кегель': Icons.timer_outlined,
   };
 
@@ -987,9 +996,9 @@ class _ControlPageState extends State<ControlPage> {
       padding: const EdgeInsets.symmetric(horizontal: 16),
       child: Wrap(
         children: <Widget>[
-          for (var i = 0; i < widget.device.channels.length; i++) ...<Widget>[
+          for (var i = 0; i < _profile.activeChannels.length; i++) ...<Widget>[
             ChoiceChip(
-              label: Text(widget.device.channels[i].name),
+              label: Text(_profile.activeChannels[i].name),
               selected: _channelIndex == i,
               onSelected: (_) => setState(() => _channelIndex = i),
             ),
@@ -1005,10 +1014,12 @@ class _ControlPageState extends State<ControlPage> {
     if (channel == null) {
       return const Center(child: Text('У устройства нет каналов'));
     }
-    final steps = channel.intensityStepsHex
-        .skip(1) // индекс 0 — стоп, отдельная кнопка в доке
-        .toList();
-    final maxHex = channel.intensityStepsHex.last;
+    final remote =
+        channel.presets.length == 9 &&
+        channel.presets.every((p) => p.id.startsWith('remote_'));
+    final steps = remote
+        ? channel.presets.map((p) => p.cmdHex).toList()
+        : channel.intensityStepsHex.skip(1).toList();
     // Активный режим именно этого канала: переключение канала не меняет
     // подсветку других и не сбрасывает их команды.
     final activeHex = _channelCommands[channel.id];
@@ -1024,7 +1035,7 @@ class _ControlPageState extends State<ControlPage> {
             intensity: activeHex == steps[i] ? (i + 1) / steps.length : 0,
             enabled: _settings.pulseAnimation,
             child: _ModeTile(
-              label: 'Режим ${i + 1}',
+              label: remote ? channel.presets[i].label : 'Режим ${i + 1}',
               icon: _modeIcon(i + 1),
               active: activeHex == steps[i],
               intensity: (i + 1) / steps.length,
@@ -1034,24 +1045,6 @@ class _ControlPageState extends State<ControlPage> {
               },
             ),
           ),
-        // «Максимум» — последняя плитка сетки (не отдельная кнопка).
-        // Тап = максимум; удержание = буст с возвратом при отпускании.
-        PulsingActive(
-          intensity: activeHex == maxHex ? 1 : 0,
-          enabled: _settings.pulseAnimation,
-          child: _ModeTile(
-            label: 'Максимум',
-            icon: Icons.bolt,
-            active: activeHex == maxHex,
-            intensity: 1,
-            onTap: () {
-              _haptic(HapticFeedbackType.light);
-              unawaited(_sendCommand(maxHex));
-            },
-            onHoldStart: () => unawaited(_holdBoostStart()),
-            onHoldEnd: () => unawaited(_holdBoostRelease()),
-          ),
-        ),
       ],
     );
   }
@@ -1210,8 +1203,6 @@ class _ModeTile extends StatelessWidget {
     required this.active,
     required this.intensity,
     required this.onTap,
-    this.onHoldStart,
-    this.onHoldEnd,
   });
 
   final String label;
@@ -1219,8 +1210,6 @@ class _ModeTile extends StatelessWidget {
   final bool active;
   final double intensity;
   final VoidCallback onTap;
-  final VoidCallback? onHoldStart;
-  final VoidCallback? onHoldEnd;
 
   @override
   Widget build(BuildContext context) {
@@ -1228,81 +1217,76 @@ class _ModeTile extends StatelessWidget {
     final base = Theme.of(context).colorScheme.primary;
     final accent = NoctwavePalette.accentForIntensity(intensity, from: base);
     final colors = NoctwaveColors.of(context);
-    return GestureDetector(
-      onLongPressStart: onHoldStart == null ? null : (_) => onHoldStart!(),
-      onLongPressCancel: onHoldEnd,
-      onLongPressEnd: onHoldEnd == null ? null : (_) => onHoldEnd!(),
-      child: AnimatedContainer(
-        duration: const Duration(milliseconds: 200),
-        decoration: BoxDecoration(
-          gradient: LinearGradient(
-            begin: Alignment.topLeft,
-            end: Alignment.bottomRight,
-            colors: [
-              Color.alphaBlend(
-                accent.withValues(alpha: active ? .29 : .09),
-                colors.surface,
-              ),
+    return AnimatedContainer(
+      duration: const Duration(milliseconds: 200),
+      decoration: BoxDecoration(
+        gradient: LinearGradient(
+          begin: Alignment.topLeft,
+          end: Alignment.bottomRight,
+          colors: [
+            Color.alphaBlend(
+              accent.withValues(alpha: active ? .29 : .09),
               colors.surface,
-            ],
-          ),
-          borderRadius: BorderRadius.circular(22),
-          border: Border.all(
-            color: active ? accent : colors.outline,
-            width: active ? 1.5 : 1,
-          ),
-          boxShadow: active
-              ? <BoxShadow>[
-                  BoxShadow(
-                    color: accent.withValues(alpha: 0.25),
-                    blurRadius: 16,
-                  ),
-                ]
-              : null,
+            ),
+            colors.surface,
+          ],
         ),
-        child: Material(
-          color: Colors.transparent,
-          child: InkWell(
-            onTap: onTap,
-            borderRadius: BorderRadius.circular(22),
-            child: Padding(
-              padding: const EdgeInsets.all(10),
-              child: Column(
-                mainAxisAlignment: MainAxisAlignment.center,
-                children: <Widget>[
-                  Flexible(
-                    child: AnimatedContainer(
-                      duration: const Duration(milliseconds: 240),
-                      width: 44,
-                      height: 44,
-                      decoration: BoxDecoration(
-                        shape: BoxShape.circle,
-                        color: active ? accent : accent.withValues(alpha: .13),
-                      ),
-                      child: Icon(
-                        icon,
-                        size: 25,
-                        color: active
-                            ? (accent.computeLuminance() > .4
-                                  ? Colors.black
-                                  : Colors.white)
-                            : Color.lerp(accent, colors.textPrimary, .24),
-                      ),
+        borderRadius: BorderRadius.circular(22),
+        border: Border.all(
+          color: active ? accent : colors.outline,
+          width: active ? 1.5 : 1,
+        ),
+        boxShadow: active
+            ? <BoxShadow>[
+                BoxShadow(
+                  color: accent.withValues(alpha: 0.25),
+                  blurRadius: 16,
+                ),
+              ]
+            : null,
+      ),
+      child: Material(
+        color: Colors.transparent,
+        child: InkWell(
+          onTap: onTap,
+          borderRadius: BorderRadius.circular(22),
+          child: Padding(
+            padding: const EdgeInsets.all(10),
+            child: Column(
+              mainAxisAlignment: MainAxisAlignment.center,
+              children: <Widget>[
+                Flexible(
+                  child: AnimatedContainer(
+                    duration: const Duration(milliseconds: 240),
+                    width: 44,
+                    height: 44,
+                    decoration: BoxDecoration(
+                      shape: BoxShape.circle,
+                      color: active ? accent : accent.withValues(alpha: .13),
+                    ),
+                    child: Icon(
+                      icon,
+                      size: 25,
+                      color: active
+                          ? (accent.computeLuminance() > .4
+                                ? Colors.black
+                                : Colors.white)
+                          : Color.lerp(accent, colors.textPrimary, .24),
                     ),
                   ),
-                  const SizedBox(height: 7),
-                  Text(
-                    label,
-                    maxLines: 1,
-                    overflow: TextOverflow.ellipsis,
-                    style: TextStyle(
-                      fontSize: 12,
-                      fontWeight: FontWeight.w600,
-                      color: active ? accent : colors.textPrimary,
-                    ),
+                ),
+                const SizedBox(height: 7),
+                Text(
+                  label,
+                  maxLines: 1,
+                  overflow: TextOverflow.ellipsis,
+                  style: TextStyle(
+                    fontSize: 12,
+                    fontWeight: FontWeight.w600,
+                    color: active ? accent : colors.textPrimary,
                   ),
-                ],
-              ),
+                ),
+              ],
             ),
           ),
         ),

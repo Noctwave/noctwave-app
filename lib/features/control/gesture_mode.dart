@@ -145,6 +145,11 @@ class _GestureModeState extends State<GestureMode> {
                     behavior: HitTestBehavior.opaque,
                     onPointerDown: (e) {
                       if (_busy || size.isEmpty) return;
+                      // An iOS back swipe must never start a motor.
+                      if (Theme.of(context).platform == TargetPlatform.iOS &&
+                          e.position.dx < 64) {
+                        return;
+                      }
                       _pointer = e.pointer;
                       _track.clear();
                       _clock

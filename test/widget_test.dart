@@ -1,3 +1,6 @@
+import 'package:noctwave_app/features/devices/devices_page.dart';
+import 'package:noctwave_app/core/theme/noctwave_theme.dart';
+
 import 'dart:async';
 import 'dart:typed_data';
 
@@ -114,27 +117,50 @@ void main() {
     expect(gateway.commands.length, count);
   });
 
-  testWidgets('Максимум при отпускании возвращает прежнюю команду', (
-    tester,
-  ) async {
-    final gateway = _NoopGateway();
+  testWidgets('Квадратные карточки на компактном экране', (tester) async {
+    tester.view.physicalSize = const Size(320, 568);
+    tester.view.devicePixelRatio = 1;
+    addTearDown(tester.view.reset);
+    SharedPreferences.setMockInitialValues({});
+    final store = await LocalStore.open();
+    await store.saveDevices([demoDevice]);
+    await tester.pumpWidget(MaterialApp(home: DevicesPage(store: store)));
+    final size = tester.getSize(find.byType(Card).first);
+    expect(size.width, size.height);
+  });
+
+  testWidgets('Второй канал можно скрыть без потери профиля', (tester) async {
+    SharedPreferences.setMockInitialValues({});
+    final store = await LocalStore.open();
+    final device = ZlmicroApi.parseProductResponse('4923', {
+      'BroadcastPrefix': '77624d5345',
+      'ClassicId': [
+        {'Id': 3},
+      ],
+    });
+    await store.saveDevices([device]);
     await tester.pumpWidget(
       MaterialApp(
-        home: ControlPage(device: demoDevice, gateway: gateway),
+        home: ControlPage(
+          device: device,
+          store: store,
+          gateway: _NoopGateway(),
+        ),
       ),
     );
-    await tester.tap(find.text('Режим 1'));
-    await tester.ensureVisible(find.text('Максимум'));
-    await tester.pump();
-    final finger = await tester.startGesture(
-      tester.getCenter(find.text('Максимум')),
-    );
-    await tester.pump(const Duration(milliseconds: 850));
-    expect(gateway.commands.last, 'E68E4F');
-    await finger.up();
-    await tester.pump(const Duration(milliseconds: 300));
-    expect(gateway.commands.last, 'F41D7C');
-    await tester.pumpWidget(const SizedBox());
+    expect(find.text('Канал 2'), findsOneWidget);
+    await tester.tap(find.byTooltip('Устройство'));
+    await tester.pumpAndSettle();
+    await tester.tap(find.text('Настроить режимы'));
+    await tester.pumpAndSettle();
+    await tester.tap(find.text('Показывать второй канал'));
+    await tester.pumpAndSettle();
+    await tester.tap(find.text('Готово'));
+    await tester.pumpAndSettle();
+    final saved = store.loadDevices().single;
+    expect(saved.channels.length, 2);
+    expect(saved.activeChannels.length, 1);
+    expect(find.text('Канал 2'), findsNothing);
   });
 
   testWidgets(
@@ -284,7 +310,7 @@ void main() {
     final gateway = _NoopGateway();
     await tester.pumpWidget(
       MaterialApp(
-        theme: ThemeData(platform: TargetPlatform.iOS),
+        theme: buildNoctwaveTheme().copyWith(platform: TargetPlatform.iOS),
         home: Builder(
           builder: (ctx) => Center(
             child: TextButton(
@@ -304,7 +330,7 @@ void main() {
     await tester.pumpAndSettle();
     await tester.tap(find.text('Режим 1'));
     await tester.pump();
-    await tester.dragFrom(const Offset(1, 250), const Offset(700, 0));
+    await tester.dragFrom(const Offset(52, 250), const Offset(700, 0));
     await tester.pumpAndSettle();
     expect(find.text('Открыть'), findsOneWidget);
     expect(gateway.stops, 1);
@@ -323,7 +349,7 @@ void main() {
     expect(find.text('REC'), findsOneWidget);
     expect(find.text('СТОП'), findsOneWidget);
     expect(find.text('TX'), findsOneWidget);
-    expect(find.text('Максимум'), findsOneWidget);
+    expect(find.text('Максимум'), findsNothing);
     expect(find.text('Режим 1'), findsOneWidget);
   });
 

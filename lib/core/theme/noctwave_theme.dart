@@ -93,7 +93,10 @@ class NoctwaveThemeExtension extends ThemeExtension<NoctwaveThemeExtension> {
       NoctwaveThemeExtension(colors ?? this.colors);
 
   @override
-  NoctwaveThemeExtension lerp(covariant NoctwaveThemeExtension? other, double t) {
+  NoctwaveThemeExtension lerp(
+    covariant NoctwaveThemeExtension? other,
+    double t,
+  ) {
     if (other == null) return this;
     return t < 0.5 ? this : other;
   }
@@ -121,6 +124,12 @@ ThemeData buildNoctwaveTheme({
 
   return ThemeData(
     useMaterial3: true,
+    pageTransitionsTheme: PageTransitionsTheme(
+      builders: {
+        ...const PageTransitionsTheme().builders,
+        TargetPlatform.iOS: const _WideBackTransition(),
+      },
+    ),
     brightness: colors.brightness,
     colorScheme: scheme,
     scaffoldBackgroundColor: colors.background,
@@ -208,4 +217,42 @@ ThemeData buildNoctwaveTheme({
       ),
     ),
   );
+}
+
+// Cupertino reads the leading safe inset for its drag area. Restore the
+// actual insets inside the page so layout and keyboard handling stay intact.
+class _WideBackTransition extends PageTransitionsBuilder {
+  static final _ios =
+      const PageTransitionsTheme().builders[TargetPlatform.iOS]!;
+  @override
+  Duration get transitionDuration => _ios.transitionDuration;
+  @override
+  DelegatedTransitionBuilder? get delegatedTransition =>
+      _ios.delegatedTransition;
+  const _WideBackTransition();
+  @override
+  Widget buildTransitions<T>(
+    PageRoute<T> route,
+    BuildContext context,
+    Animation<double> animation,
+    Animation<double> secondaryAnimation,
+    Widget child,
+  ) {
+    final mq = MediaQuery.of(context);
+    final rtl = Directionality.of(context) == TextDirection.rtl;
+    final padding = mq.padding.copyWith(
+      left: rtl ? null : mq.padding.left.clamp(64.0, double.infinity),
+      right: rtl ? mq.padding.right.clamp(64.0, double.infinity) : null,
+    );
+    return MediaQuery(
+      data: mq.copyWith(padding: padding),
+      child: _ios.buildTransitions(
+        route,
+        context,
+        animation,
+        secondaryAnimation,
+        MediaQuery(data: mq, child: child),
+      ),
+    );
+  }
 }

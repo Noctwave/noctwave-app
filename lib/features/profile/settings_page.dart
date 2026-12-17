@@ -14,6 +14,7 @@ import '../../core/storage/settings_controller.dart';
 import '../../core/theme/noctwave_theme.dart';
 import '../debug/debug_page.dart';
 import 'color_picker_dialog.dart';
+import 'ai_settings.dart';
 
 /// Подстраница «Настройки»: внешний вид, модули, приватность, данные,
 /// Debug Mode. Открывается кнопкой со страницы профиля.
@@ -42,12 +43,25 @@ class _SettingsPageState extends State<SettingsPage> {
       padding: const EdgeInsets.symmetric(vertical: 8),
       child: SegmentedButton<String>(
         segments: const <ButtonSegment<String>>[
-          ButtonSegment(value: 'system', label: Text('Система'), icon: Icon(Icons.brightness_auto)),
-          ButtonSegment(value: 'dark', label: Text('Тёмная'), icon: Icon(Icons.dark_mode)),
-          ButtonSegment(value: 'light', label: Text('Светлая'), icon: Icon(Icons.light_mode)),
+          ButtonSegment(
+            value: 'system',
+            label: Text('Система'),
+            icon: Icon(Icons.brightness_auto),
+          ),
+          ButtonSegment(
+            value: 'dark',
+            label: Text('Тёмная'),
+            icon: Icon(Icons.dark_mode),
+          ),
+          ButtonSegment(
+            value: 'light',
+            label: Text('Светлая'),
+            icon: Icon(Icons.light_mode),
+          ),
         ],
         selected: <String>{_settings.themeMode},
-        onSelectionChanged: (s) => unawaited(_update(_settings.copyWith(themeMode: s.first))),
+        onSelectionChanged: (s) =>
+            unawaited(_update(_settings.copyWith(themeMode: s.first))),
       ),
     );
   }
@@ -64,8 +78,9 @@ class _SettingsPageState extends State<SettingsPage> {
   ];
 
   Widget _accentPicker() {
-    final isCustom = !_accentPresets
-        .any((p) => p.$2 == _settings.accentColorValue);
+    final isCustom = !_accentPresets.any(
+      (p) => p.$2 == _settings.accentColorValue,
+    );
     return Padding(
       padding: const EdgeInsets.symmetric(vertical: 8),
       child: Wrap(
@@ -77,7 +92,9 @@ class _SettingsPageState extends State<SettingsPage> {
               color: Color(value),
               label: name,
               selected: _settings.accentColorValue == value,
-              onTap: () => unawaited(_update(_settings.copyWith(accentColorValue: value))),
+              onTap: () => unawaited(
+                _update(_settings.copyWith(accentColorValue: value)),
+              ),
             ),
           _AccentDot(
             color: isCustom
@@ -109,17 +126,17 @@ class _SettingsPageState extends State<SettingsPage> {
     if (pin == null) return;
     await _update(_settings.copyWith(appPinHash: AppLock.hashPin(pin)));
     if (!mounted) return;
-    ScaffoldMessenger.of(context).showSnackBar(
-      const SnackBar(content: Text('PIN установлен')),
-    );
+    ScaffoldMessenger.of(context)
+        .showSnackBar(const SnackBar(content: Text('PIN установлен')));
   }
 
   Future<void> _removePin() async {
-    await _update(_settings.copyWith(clearPinHash: true, biometricUnlock: false));
-    if (!mounted) return;
-    ScaffoldMessenger.of(context).showSnackBar(
-      const SnackBar(content: Text('Блокировка отключена')),
+    await _update(
+      _settings.copyWith(clearPinHash: true, biometricUnlock: false),
     );
+    if (!mounted) return;
+    ScaffoldMessenger.of(context)
+        .showSnackBar(const SnackBar(content: Text('Блокировка отключена')));
   }
 
   Future<void> _toggleBiometric(bool enable) async {
@@ -131,7 +148,9 @@ class _SettingsPageState extends State<SettingsPage> {
     if (!available) {
       if (!mounted) return;
       ScaffoldMessenger.of(context).showSnackBar(
-        const SnackBar(content: Text('Биометрия недоступна на этом устройстве')),
+        const SnackBar(
+          content: Text('Биометрия недоступна на этом устройстве'),
+        ),
       );
       return;
     }
@@ -234,9 +253,8 @@ class _SettingsPageState extends State<SettingsPage> {
       );
     } on FormatException {
       if (!mounted) return;
-      ScaffoldMessenger.of(context).showSnackBar(
-        const SnackBar(content: Text('Некорректный JSON')),
-      );
+      ScaffoldMessenger.of(context)
+          .showSnackBar(const SnackBar(content: Text('Некорректный JSON')));
     }
   }
 
@@ -254,50 +272,75 @@ class _SettingsPageState extends State<SettingsPage> {
             _themeSelector(),
             Padding(
               padding: const EdgeInsets.only(top: 8, bottom: 4),
-              child: Text('Акцентный цвет',
-                  style: TextStyle(color: colors.textSecondary, fontSize: 13)),
+              child: Text(
+                'Акцентный цвет',
+                style: TextStyle(color: colors.textSecondary, fontSize: 13),
+              ),
             ),
             _accentPicker(),
             SwitchListTile(
               title: const Text('Тактильный отклик'),
               subtitle: const Text('Вибрация при переключении режимов и СТОП'),
               value: _settings.hapticsEnabled,
-              onChanged: (v) => unawaited(_update(_settings.copyWith(hapticsEnabled: v))),
+              onChanged: (v) =>
+                  unawaited(_update(_settings.copyWith(hapticsEnabled: v))),
             ),
             SwitchListTile(
               title: const Text('Пульсация интерфейса'),
               subtitle: const Text('Мягкое свечение в такт интенсивности'),
               value: _settings.pulseAnimation,
-              onChanged: (v) => unawaited(_update(_settings.copyWith(pulseAnimation: v))),
+              onChanged: (v) =>
+                  unawaited(_update(_settings.copyWith(pulseAnimation: v))),
             ),
             _section('Функции и модули', colors),
+            ListTile(
+              leading: const Icon(Icons.auto_awesome),
+              title: const Text('Подключение ИИ'),
+              trailing: const Icon(Icons.chevron_right),
+              onTap: () => Navigator.push(
+                context,
+                MaterialPageRoute<void>(builder: (_) => const AiSettings()),
+              ),
+            ),
             SwitchListTile(
               title: const Text('Таймер Кегеля'),
               value: _settings.kegelModule,
-              onChanged: (v) => unawaited(_update(_settings.copyWith(kegelModule: v))),
+              onChanged: (v) =>
+                  unawaited(_update(_settings.copyWith(kegelModule: v))),
             ),
             SwitchListTile(
               title: const Text('Авто-СТОП при выходе'),
-              subtitle: const Text('Останавливать устройство при возврате '
-                  'к списку устройств'),
+              subtitle: const Text(
+                'Останавливать устройство при возврате '
+                'к списку устройств',
+              ),
               value: _settings.autoStopOnExit,
-              onChanged: (v) => unawaited(_update(_settings.copyWith(autoStopOnExit: v))),
+              onChanged: (v) =>
+                  unawaited(_update(_settings.copyWith(autoStopOnExit: v))),
             ),
             _section('Приватность и безопасность', colors),
             SwitchListTile(
               title: const Text('Громкость вниз = Экстренный СТОП'),
               subtitle: const Text('Работает и на OLED-замке'),
               value: _settings.volumeDownStop,
-              onChanged: (v) => unawaited(_update(_settings.copyWith(volumeDownStop: v))),
+              onChanged: (v) =>
+                  unawaited(_update(_settings.copyWith(volumeDownStop: v))),
             ),
             ListTile(
               leading: Icon(Icons.pin_outlined, color: colors.textSecondary),
-              title: Text(_settings.appPinHash == null ? 'Установить PIN' : 'Изменить PIN'),
+              title: Text(
+                _settings.appPinHash == null
+                    ? 'Установить PIN'
+                    : 'Изменить PIN',
+              ),
               onTap: () => unawaited(_setPin()),
             ),
             if (_settings.appPinHash != null)
               ListTile(
-                leading: Icon(Icons.lock_open_outlined, color: colors.textSecondary),
+                leading: Icon(
+                  Icons.lock_open_outlined,
+                  color: colors.textSecondary,
+                ),
                 title: const Text('Отключить блокировку'),
                 onTap: () => unawaited(_removePin()),
               ),
@@ -309,13 +352,19 @@ class _SettingsPageState extends State<SettingsPage> {
             ),
             _section('Данные', colors),
             ListTile(
-              leading: Icon(Icons.ios_share_outlined, color: colors.textSecondary),
+              leading: Icon(
+                Icons.ios_share_outlined,
+                color: colors.textSecondary,
+              ),
               title: const Text('Экспорт базы в JSON'),
               subtitle: const Text('Сохранить в Файлы или отправить'),
               onTap: () => unawaited(_exportBackup()),
             ),
             ListTile(
-              leading: Icon(Icons.file_open_outlined, color: colors.textSecondary),
+              leading: Icon(
+                Icons.file_open_outlined,
+                color: colors.textSecondary,
+              ),
               title: const Text('Импорт базы из JSON'),
               onTap: () => unawaited(_importBackup()),
             ),
@@ -323,12 +372,18 @@ class _SettingsPageState extends State<SettingsPage> {
               _section('Разработчик', colors),
               SwitchListTile(
                 title: const Text('Режим разработчика'),
-                subtitle: const Text('HEX-инжектор · инспектор пакетов · тюнинг движка'),
+                subtitle: const Text(
+                  'HEX-инжектор · инспектор пакетов · тюнинг движка',
+                ),
                 value: _settings.debugModeEnabled,
-                onChanged: (v) => unawaited(_update(_settings.copyWith(debugModeEnabled: v))),
+                onChanged: (v) =>
+                    unawaited(_update(_settings.copyWith(debugModeEnabled: v))),
               ),
               ListTile(
-                leading: Icon(Icons.bug_report_outlined, color: Theme.of(context).colorScheme.primary),
+                leading: Icon(
+                  Icons.bug_report_outlined,
+                  color: Theme.of(context).colorScheme.primary,
+                ),
                 title: const Text('Открыть Debug Mode'),
                 onTap: () {
                   Navigator.of(context).push(
@@ -346,17 +401,17 @@ class _SettingsPageState extends State<SettingsPage> {
   }
 
   Widget _section(String title, NoctwaveColors colors) => Padding(
-        padding: const EdgeInsets.only(top: 16, bottom: 8),
-        child: Text(
-          title.toUpperCase(),
-          style: TextStyle(
-            fontSize: 12,
-            letterSpacing: 1.2,
-            color: colors.textSecondary,
-            fontWeight: FontWeight.w600,
-          ),
-        ),
-      );
+    padding: const EdgeInsets.only(top: 16, bottom: 8),
+    child: Text(
+      title.toUpperCase(),
+      style: TextStyle(
+        fontSize: 12,
+        letterSpacing: 1.2,
+        color: colors.textSecondary,
+        fontWeight: FontWeight.w600,
+      ),
+    ),
+  );
 }
 
 class _AccentDot extends StatelessWidget {
@@ -387,15 +442,21 @@ class _AccentDot extends StatelessWidget {
             color: color,
             shape: BoxShape.circle,
             border: Border.all(
-              color: selected ? NoctwaveColors.of(context).textPrimary : Colors.transparent,
+              color: selected
+                  ? NoctwaveColors.of(context).textPrimary
+                  : Colors.transparent,
               width: 3,
             ),
           ),
           child: selected
               ? const Icon(Icons.check, color: Colors.white, size: 20)
               : (icon != null
-                  ? Icon(icon, color: NoctwaveColors.of(context).textPrimary, size: 20)
-                  : null),
+                    ? Icon(
+                        icon,
+                        color: NoctwaveColors.of(context).textPrimary,
+                        size: 20,
+                      )
+                    : null),
         ),
       ),
     );
