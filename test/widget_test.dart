@@ -1,3 +1,4 @@
+import 'package:noctwave_app/core/network/ai_plan.dart';
 import 'package:noctwave_app/features/control/ai_mode.dart';
 import 'package:noctwave_app/features/devices/devices_page.dart';
 import 'package:noctwave_app/core/theme/noctwave_theme.dart';
@@ -130,6 +131,57 @@ void main() {
     expect(size.width, size.height);
   });
 
+  testWidgets('ИИ-пилот выводит шаги и оставляет план после сеанса', (
+    tester,
+  ) async {
+    tester.view.physicalSize = const Size(320, 568);
+    tester.view.devicePixelRatio = 1;
+    addTearDown(tester.view.reset);
+    AiConnection.current = AiConnection(
+      Uri.https('example.org', '/v1'),
+      'Test',
+      '',
+    );
+    addTearDown(() => AiConnection.current = null);
+    final calls = <String>[];
+    final stream = StreamController<AiStep>();
+    await tester.pumpWidget(
+      MaterialApp(
+        home: Scaffold(
+          body: AiMode(
+            deviceId: 'test',
+            store: null,
+            channels: demoDevice.channels,
+            send: (_, cmd) => calls.add(cmd),
+            stop: () => calls.add('stop'),
+            generateSteps: (_, _, _, _, _) => stream.stream,
+          ),
+        ),
+      ),
+    );
+    await tester.tap(find.text('Сгенерировать'));
+    stream.add((button: 1, seconds: 2));
+    await tester.pump();
+    await tester.pump();
+    expect(find.text('Добавлено №1 · 2 с'), findsOneWidget);
+    stream.add((button: 1, seconds: 1));
+    await stream.close();
+    await tester.pumpAndSettle();
+    expect(find.text('3 / 30 с'), findsOneWidget);
+    expect(calls, isEmpty);
+    await tester.tap(find.text('Все шаги · 2'));
+    await tester.pump();
+    expect(find.text('Кнопка №1'), findsNWidgets(2));
+    await tester.tap(find.text('Запустить план'));
+    await tester.pump();
+    expect(find.text('Шаг 1 из 2 · 2 с'), findsOneWidget);
+    await tester.pump(const Duration(seconds: 2));
+    expect(find.text('Шаг 2 из 2 · 1 с'), findsOneWidget);
+    await tester.pump(const Duration(seconds: 1));
+    expect(calls.last, 'stop');
+    expect(find.text('Повторить'), findsOneWidget);
+  });
+
   testWidgets('ИИ-пилот восстанавливает черновик после пересоздания', (
     tester,
   ) async {
@@ -147,9 +199,12 @@ void main() {
       ),
     );
     await tester.pumpWidget(page());
+    await tester.tap(find.byIcon(Icons.tune_rounded));
+    await tester.pumpAndSettle();
     await tester.tap(find.text('№2'));
     await tester.enterText(find.byType(TextField), 'Плавная смена');
-    await tester.tap(find.text('№1'));
+    await tester.pumpAndSettle();
+    await tester.tap(find.widgetWithText(FilterChip, '№1'));
     await tester.pump();
     expect(tester.testTextInput.isVisible, isFalse);
     await tester.pumpWidget(const SizedBox());
@@ -158,6 +213,8 @@ void main() {
       tester.widget<TextField>(find.byType(TextField)).controller!.text,
       'Плавная смена',
     );
+    await tester.tap(find.byIcon(Icons.tune_rounded));
+    await tester.pumpAndSettle();
     expect(
       tester.widget<FilterChip>(find.widgetWithText(FilterChip, '№2')).selected,
       isTrue,
