@@ -21,6 +21,7 @@ class ChannelMixer {
     this.tickMs = 250,
     this.advWindowMs = 1000,
     this.dedupeMs = 300,
+    this.onStopError,
   });
 
   final BleAdvertiserGateway _gateway;
@@ -35,6 +36,7 @@ class ChannelMixer {
 
   /// Дедуп одинакового payload в пределах этого окна.
   final int dedupeMs;
+  final void Function()? onStopError;
 
   /// channelId → текущая команда (null/стоп = канал не вещаем).
   final Map<String, String> _active = <String, String>{};
@@ -72,7 +74,7 @@ class ChannelMixer {
           stopHex: stop,
           manufacturerId: _manufacturerId,
           durationMs: 700,
-        ),
+        ).catchError((Object _) => onStopError?.call()),
       );
     }
     if (_active.isEmpty) _stopTimer();
@@ -94,12 +96,16 @@ class ChannelMixer {
           await Future<void>.delayed(const Duration(milliseconds: 300));
         }
         if (epoch != _stopEpoch) return;
-        await _gateway.broadcastStop(
-          prefixHex: _prefixHex,
-          stopHex: stop,
-          manufacturerId: _manufacturerId,
-          durationMs: 700,
-        );
+        try {
+          await _gateway.broadcastStop(
+            prefixHex: _prefixHex,
+            stopHex: stop,
+            manufacturerId: _manufacturerId,
+            durationMs: 700,
+          );
+        } catch (_) {
+          onStopError?.call();
+        }
       }
     } finally {
       if (epoch == _stopEpoch) _stopping = false;

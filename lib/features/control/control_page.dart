@@ -70,6 +70,12 @@ class _ControlPageState extends State<ControlPage> {
     gateway: _gateway,
     prefixHex: widget.device.broadcastPrefixHex,
     manufacturerId: widget.device.manufacturerId,
+    onStopError: () {
+      if (!mounted) return;
+      ScaffoldMessenger.of(context).showSnackBar(
+        const SnackBar(content: Text('Ошибка отправки STOP. Проверь устройство вручную.')),
+      );
+    },
   );
 
   /// Текущая команда каждого канала (для подсветки плиток и записи).
