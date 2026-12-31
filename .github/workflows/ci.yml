@@ -8,6 +8,9 @@ on:
     branches: [main]
   workflow_dispatch:
 
+env:
+  FLUTTER_VERSION: '3.50.1'
+
 permissions:
   contents: write
 
@@ -59,10 +62,11 @@ jobs:
         uses: subosito/flutter-action@v2
         with:
           channel: stable
+          flutter-version: ${{ env.FLUTTER_VERSION }}
           cache: true
 
       - name: 📦 Pub get
-        run: flutter pub get
+        run: flutter pub get --enforce-lockfile
 
       - name: 🔍 Analyze
         run: flutter analyze --fatal-infos
@@ -110,10 +114,11 @@ jobs:
         uses: subosito/flutter-action@v2
         with:
           channel: stable
+          flutter-version: ${{ env.FLUTTER_VERSION }}
           cache: true
 
       - name: 📦 Pub get
-        run: flutter pub get
+        run: flutter pub get --enforce-lockfile
 
       # Retry против transient сетевых сбоев Maven/Gradle (429, таймауты).
       - name: 🔨 Build release APK (with retry)
@@ -153,10 +158,11 @@ jobs:
         uses: subosito/flutter-action@v2
         with:
           channel: stable
+          flutter-version: ${{ env.FLUTTER_VERSION }}
           cache: true
 
       - name: 📦 Pub get
-        run: flutter pub get
+        run: flutter pub get --enforce-lockfile
 
       # Отключаем Swift Package Manager: в проекте нет SPM-зависимостей,
       # а автоинтеграция падает с "Unable to get scheme file for Runner".
