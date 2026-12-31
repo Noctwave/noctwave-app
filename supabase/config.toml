@@ -1,0 +1,6 @@
+project_id = "noctwave-community"
+
+# Browser redirects arrive without a Supabase JWT. This endpoint checks
+# the browser state, PKCE exchange and Telegram's ID token instead.
+[functions.community-auth]
+verify_jwt = false

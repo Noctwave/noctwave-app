@@ -59,3 +59,12 @@ lcov.info
 Thumbs.db
 __pycache__/
 *.pyc
+
+# Community: local service credentials and tooling
+node_modules/
+.tgcloud/
+.env
+.env.*
+!.env.example
+supabase/.temp/
+supabase/.branches/

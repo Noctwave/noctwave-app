@@ -3,7 +3,7 @@
     <uses-permission android:name="android.permission.BLUETOOTH_ADVERTISE" />
     <uses-permission android:name="android.permission.BLUETOOTH" android:maxSdkVersion="30" />
     <uses-permission android:name="android.permission.BLUETOOTH_ADMIN" android:maxSdkVersion="30" />
-    <!-- Только одноразовый импорт профиля по коду. -->
+    <!-- Импорт профилей, ИИ и действия сообщества по запросу пользователя. -->
     <uses-permission android:name="android.permission.INTERNET" />
     <!-- Запрашиваются строго по факту использования функции. -->
     <uses-permission android:name="android.permission.CAMERA" />
@@ -15,6 +15,8 @@
         android:label="Noctwave"
         android:name="${applicationName}"
         android:icon="@mipmap/ic_launcher"
+        android:fullBackupContent="@xml/backup_rules"
+        android:dataExtractionRules="@xml/data_extraction_rules"
         android:networkSecurityConfig="@xml/network_security_config">
         <activity
             android:name=".MainActivity"
@@ -36,6 +38,17 @@
             <intent-filter>
                 <action android:name="android.intent.action.MAIN"/>
                 <category android:name="android.intent.category.LAUNCHER"/>
+            </intent-filter>
+        </activity>
+        <activity
+            android:name="com.linusu.flutter_web_auth_2.CallbackActivity"
+            android:exported="true"
+            android:taskAffinity="">
+            <intent-filter>
+                <action android:name="android.intent.action.VIEW" />
+                <category android:name="android.intent.category.DEFAULT" />
+                <category android:name="android.intent.category.BROWSABLE" />
+                <data android:scheme="com.noctwave.login" android:host="callback" />
             </intent-filter>
         </activity>
         <!-- Don't delete the meta-data below.

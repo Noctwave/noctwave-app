@@ -13,7 +13,8 @@ import 'settings_page.dart';
 /// сводка по устройствам и ритмам. Настройки вынесены на подстраницу.
 /// Пять нажатий на версию в «О программе» включают режим разработчика.
 class ProfilePage extends StatefulWidget {
-  const ProfilePage({super.key, required this.controller});
+  const ProfilePage({super.key, required this.controller, this.community});
+  final Widget? community;
 
   final SettingsController controller;
 
@@ -70,7 +71,7 @@ class _ProfilePageState extends State<ProfilePage> {
             child: Text('Noctwave 1.0.0', style: theme.textTheme.titleLarge),
           ),
           const Text(
-            'Профили и ритмы хранятся на телефоне. Пульт работает без интернета. Сеть нужна для поиска модели, загрузки фото и запросов ИИ-пилота.',
+            'Пульт и личные записи работают без интернета. Сеть нужна для поиска модели, загрузки фото, ИИ-пилота и сообщества. В сообществе публичны выбранный ник и опубликованные ритмы.',
             textAlign: TextAlign.center,
           ),
           const SizedBox(height: 20),
@@ -200,6 +201,7 @@ class _ProfilePageState extends State<ProfilePage> {
               clipBehavior: Clip.antiAlias,
               child: Column(
                 children: [
+                  if (widget.community != null) widget.community!,
                   ListTile(
                     minTileHeight: 72,
                     leading: CircleAvatar(
@@ -329,7 +331,7 @@ class _ProfileEditorState extends State<_ProfileEditor> {
               maxLength: 40,
               textCapitalization: TextCapitalization.words,
               decoration: const InputDecoration(
-                labelText: 'Имя',
+                labelText: 'Ник',
                 prefixIcon: Icon(Icons.person_outline),
               ),
               onChanged: (v) => setState(() => name = v),
