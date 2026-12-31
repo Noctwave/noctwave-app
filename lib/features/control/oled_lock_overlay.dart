@@ -64,7 +64,7 @@ class _OledLockOverlayState extends State<OledLockOverlay>
   Widget build(BuildContext context) {
     const muted = Color(0xffbdbaca);
     final tint = widget.txActive
-        ? const Color(0xff8de8cc)
+        ? const Color(0xffffa4c7)
         : const Color(0xffc7bbff);
     final compact = MediaQuery.sizeOf(context).height < 650;
     return Material(
@@ -95,7 +95,7 @@ class _OledLockOverlayState extends State<OledLockOverlay>
                         ),
                         const SizedBox(height: 8),
                         const Text(
-                          'Экран не погаснет. Оставь приложение открытым.',
+                          'Экран останется включённым. СТОП работает даже под замком.',
                           textAlign: TextAlign.center,
                           style: TextStyle(
                             color: muted,
@@ -178,7 +178,7 @@ class _OledLockOverlayState extends State<OledLockOverlay>
                         ),
                         const SizedBox(height: 14),
                         const Text(
-                          'Удерживай замок для выхода',
+                          'Удерживай замок 1,2 с для выхода',
                           textAlign: TextAlign.center,
                           style: TextStyle(color: muted),
                         ),
@@ -196,7 +196,7 @@ class _OledLockOverlayState extends State<OledLockOverlay>
                           style: const TextStyle(
                             color: Colors.white,
                             fontSize: 42,
-                            fontWeight: FontWeight.w300,
+                            fontWeight: FontWeight.w600,
                             fontFeatures: [FontFeature.tabularFigures()],
                           ),
                         ),

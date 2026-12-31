@@ -93,12 +93,19 @@ class _LockScreenState extends State<LockScreen> {
             crossAxisAlignment: CrossAxisAlignment.center,
             children: <Widget>[
               const Spacer(flex: 2),
-              Icon(Icons.lock_outline, size: 48, color: colors.textSecondary),
+              CircleAvatar(
+                radius: 32,
+                backgroundColor: Theme.of(context).colorScheme.primaryContainer,
+                foregroundColor: Theme.of(context)
+                    .colorScheme
+                    .onPrimaryContainer,
+                child: const Icon(Icons.lock_outline_rounded, size: 30),
+              ),
               const SizedBox(height: 16),
               Text(
                 'Noctwave заблокирован',
                 textAlign: TextAlign.center,
-                style: Theme.of(context).textTheme.titleMedium,
+                style: Theme.of(context).textTheme.titleLarge,
               ),
               const SizedBox(height: 16),
               if (hasPin)
@@ -122,19 +129,16 @@ class _LockScreenState extends State<LockScreen> {
                 ),
               if (_error != null) ...<Widget>[
                 const SizedBox(height: 12),
-                Text(_error!,
-                    style: const TextStyle(color: NoctwavePalette.stop)),
+                Text(
+                  _error!,
+                  style: const TextStyle(color: NoctwavePalette.stop),
+                ),
               ],
               const Spacer(flex: 2),
               if (widget.settings.biometricUnlock)
                 TextButton.icon(
-                  icon: Icon(Icons.fingerprint,
-                      color: Theme.of(context).colorScheme.primary),
-                  label: Text(
-                    'FaceID / TouchID',
-                    style: TextStyle(
-                        color: Theme.of(context).colorScheme.primary),
-                  ),
+                  icon: const Icon(Icons.fingerprint_rounded),
+                  label: const Text('Войти по биометрии'),
                   onPressed: () {
                     _biometricTried = false;
                     unawaited(_tryBiometric());
@@ -184,6 +188,7 @@ class _LockScreenState extends State<LockScreen> {
                               },
                               style: TextButton.styleFrom(
                                 foregroundColor: colors.textPrimary,
+                                backgroundColor: colors.surface,
                                 shape: RoundedRectangleBorder(
                                   borderRadius: BorderRadius.circular(16),
                                 ),

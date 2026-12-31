@@ -9,6 +9,7 @@ import '../../core/data/builtin_devices.dart';
 import '../../core/data/known_devices.dart';
 import '../../core/models/device_profile.dart';
 import '../../core/storage/local_store.dart';
+import '../../core/theme/noctwave_sheet.dart';
 import '../../core/theme/noctwave_theme.dart';
 
 /// «Сыщик команд» (Command Hunter, ТЗ 4.6.1): пошаговый перебор
@@ -92,13 +93,15 @@ class _CommandHunterState extends State<CommandHunter> {
     final prefix = _prefix;
     final command = _currentCommand;
     if (prefix.length != 16 || command.length != 6) return;
-    widget.txLog.add(TxLogEntry(
-      timestamp: DateTime.now(),
-      prefixHex: prefix,
-      commandHex: command,
-      isStop: false,
-      durationMs: 700,
-    ));
+    widget.txLog.add(
+      TxLogEntry(
+        timestamp: DateTime.now(),
+        prefixHex: prefix,
+        commandHex: command,
+        isStop: false,
+        durationMs: 700,
+      ),
+    );
     await _gateway.broadcastCommand(
       prefixHex: prefix,
       commandHex: command,
@@ -147,13 +150,15 @@ class _CommandHunterState extends State<CommandHunter> {
     final prefix = _prefix;
     if (prefix.length != 16) return;
     final command = _rawCommandHex;
-    widget.txLog.add(TxLogEntry(
-      timestamp: DateTime.now(),
-      prefixHex: prefix,
-      commandHex: command,
-      isStop: _rawByte == 0,
-      durationMs: 700,
-    ));
+    widget.txLog.add(
+      TxLogEntry(
+        timestamp: DateTime.now(),
+        prefixHex: prefix,
+        commandHex: command,
+        isStop: _rawByte == 0,
+        durationMs: 700,
+      ),
+    );
     await _gateway.broadcastCommand(
       prefixHex: prefix,
       commandHex: command,
@@ -181,56 +186,58 @@ class _CommandHunterState extends State<CommandHunter> {
     final command = _currentCommand;
     final device = _selectedDevice;
     if (command.length != 6 || device == null) return;
-    final nameController = TextEditingController(text: 'Найдено $command');
+    var name = 'Найдено $command';
     String channelId = device.channels.firstOrNull?.id ?? '';
     String kind = 'preset';
 
-    final saved = await showDialog<bool>(
-      context: context,
-      builder: (dialogContext) => StatefulBuilder(
-        builder: (dialogContext, setDialogState) => AlertDialog(
-          title: Text('Сохранить $command'),
-          content: Column(
-            mainAxisSize: MainAxisSize.min,
-            children: <Widget>[
-              TextField(
-                controller: nameController,
-                autofocus: true,
-                decoration: const InputDecoration(labelText: 'Название режима'),
-              ),
-              const SizedBox(height: 12),
-              DropdownButtonFormField<String>(
-                initialValue: channelId.isEmpty ? null : channelId,
-                decoration: const InputDecoration(labelText: 'Канал'),
-                items: <DropdownMenuItem<String>>[
-                  for (final ch in device.channels)
-                    DropdownMenuItem(value: ch.id, child: Text(ch.name)),
-                ],
-                onChanged: (v) => setDialogState(() => channelId = v ?? ''),
-              ),
-              const SizedBox(height: 12),
-              DropdownButtonFormField<String>(
-                initialValue: kind,
-                decoration: const InputDecoration(labelText: 'Тип'),
-                items: const <DropdownMenuItem<String>>[
-                  DropdownMenuItem(value: 'preset', child: Text('Пресет режима')),
-                  DropdownMenuItem(value: 'step', child: Text('Ступень интенсивности')),
-                ],
-                onChanged: (v) => setDialogState(() => kind = v ?? 'preset'),
+    final saved = await showNoctwaveSheet<bool>(
+      context,
+      title: 'Сохранить $command',
+      builder: (dialogContext) => Column(
+        mainAxisSize: MainAxisSize.min,
+        crossAxisAlignment: CrossAxisAlignment.stretch,
+        children: <Widget>[
+          TextFormField(
+            initialValue: name,
+            onChanged: (value) => name = value,
+            autofocus: true,
+            decoration: const InputDecoration(labelText: 'Название режима'),
+          ),
+          const SizedBox(height: 12),
+          DropdownButtonFormField<String>(
+            initialValue: channelId.isEmpty ? null : channelId,
+            isExpanded: true,
+            decoration: const InputDecoration(labelText: 'Канал'),
+            items: <DropdownMenuItem<String>>[
+              for (final ch in device.channels)
+                DropdownMenuItem(value: ch.id, child: Text(ch.name)),
+            ],
+            onChanged: (v) => channelId = v ?? '',
+          ),
+          const SizedBox(height: 12),
+          DropdownButtonFormField<String>(
+            initialValue: kind,
+            isExpanded: true,
+            decoration: const InputDecoration(labelText: 'Тип'),
+            items: const <DropdownMenuItem<String>>[
+              DropdownMenuItem(value: 'preset', child: Text('Пресет режима')),
+              DropdownMenuItem(
+                value: 'step',
+                child: Text('Ступень интенсивности'),
               ),
             ],
+            onChanged: (v) => kind = v ?? 'preset',
           ),
-          actions: <Widget>[
-            TextButton(
-              onPressed: () => Navigator.pop(dialogContext, false),
-              child: const Text('Отмена'),
-            ),
-            FilledButton(
-              onPressed: () => Navigator.pop(dialogContext, true),
-              child: const Text('Сохранить в профиль'),
-            ),
-          ],
-        ),
+          const SizedBox(height: 16),
+          FilledButton(
+            onPressed: () => Navigator.pop(dialogContext, true),
+            child: const Text('Сохранить в профиль'),
+          ),
+          TextButton(
+            onPressed: () => Navigator.pop(dialogContext, false),
+            child: const Text('Отмена'),
+          ),
+        ],
       ),
     );
     if (saved != true || channelId.isEmpty) return;
@@ -247,14 +254,15 @@ class _CommandHunterState extends State<CommandHunter> {
         final presets = (map['presets'] as List<dynamic>?) ?? <dynamic>[];
         presets.add(<String, dynamic>{
           'id': 'found-${DateTime.now().millisecondsSinceEpoch}',
-          'label': nameController.text.trim(),
+          'label': name.trim(),
           'cmdHex': command,
           'icon': 'spark',
           'isCustom': true,
         });
         map['presets'] = presets;
       } else {
-        final steps = (map['intensityStepsHex'] as List<dynamic>).cast<String>();
+        final steps = (map['intensityStepsHex'] as List<dynamic>)
+            .cast<String>();
         if (!steps.contains(command)) {
           steps.add(command);
           map['intensityStepsHex'] = steps;
@@ -310,7 +318,9 @@ class _CommandHunterState extends State<CommandHunter> {
               for (var i = 0; i < _banks.length; i++)
                 DropdownMenuItem(
                   value: i,
-                  child: Text('${_banks[i].name} (${_banks[i].commands.length})'),
+                  child: Text(
+                    '${_banks[i].name} (${_banks[i].commands.length})',
+                  ),
                 ),
             ],
             onChanged: (v) => setState(() {
@@ -336,7 +346,9 @@ class _CommandHunterState extends State<CommandHunter> {
                     _rawByteMode
                         ? 'Сырой байт 0x${_rawByte.toRadixString(16).padLeft(2, '0').toUpperCase()} из 0xFF'
                         : 'Команда ${_commandIndex + 1} из ${bank.commands.length}',
-                    style: const TextStyle(color: NoctwavePalette.textSecondary),
+                    style: const TextStyle(
+                      color: NoctwavePalette.textSecondary,
+                    ),
                   ),
                   const SizedBox(height: 12),
                   Row(

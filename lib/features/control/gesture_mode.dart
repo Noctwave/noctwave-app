@@ -128,10 +128,11 @@ class _GestureModeState extends State<GestureMode> {
 
   @override
   Widget build(BuildContext context) {
-    final color = Theme.of(context).colorScheme.primary;
+    final scheme = Theme.of(context).colorScheme;
+    final color = scheme.onPrimaryContainer;
     final ready = _pointer == null && _track.length >= 2;
     return Padding(
-      padding: const EdgeInsets.symmetric(horizontal: 24),
+      padding: const EdgeInsets.fromLTRB(16, 6, 16, 12),
       child: Column(
         children: [
           Expanded(
@@ -166,12 +167,53 @@ class _GestureModeState extends State<GestureMode> {
                     },
                     child: CustomPaint(
                       size: size,
-                      painter: _Trail(_track, _index, color, _xy),
+                      painter: _Trail(
+                        _track,
+                        _index,
+                        color,
+                        scheme.tertiary,
+                        _xy,
+                      ),
                       child: Center(
                         child: _track.isEmpty
-                            ? Text(
-                                _xy ? 'X и Y · два канала' : 'От центра к краю',
-                                style: TextStyle(color: color),
+                            ? Stack(
+                                fit: StackFit.expand,
+                                alignment: Alignment.center,
+                                children: [
+                                  Center(
+                                    child: Container(
+                                      padding: const EdgeInsets.all(14),
+                                      decoration: BoxDecoration(
+                                        shape: BoxShape.circle,
+                                        color: scheme.surface,
+                                        border: Border.all(
+                                          color: color.withValues(alpha: .32),
+                                        ),
+                                      ),
+                                      child: Icon(
+                                        Icons.touch_app_rounded,
+                                        color: color,
+                                        size: 32,
+                                      ),
+                                    ),
+                                  ),
+                                  if (size.height > 150)
+                                    Positioned(
+                                      top: size.height / 2 + 40,
+                                      left: 8,
+                                      right: 8,
+                                      child: Text(
+                                        _xy
+                                            ? 'X и Y · два канала'
+                                            : 'От центра к краю',
+                                        textAlign: TextAlign.center,
+                                        style: TextStyle(
+                                          color: scheme.onSurface,
+                                          fontWeight: FontWeight.w700,
+                                        ),
+                                      ),
+                                    ),
+                                ],
                               )
                             : null,
                       ),
@@ -237,10 +279,11 @@ class _GestureModeState extends State<GestureMode> {
 }
 
 class _Trail extends CustomPainter {
-  _Trail(this.track, this.index, this.color, this.xy);
+  _Trail(this.track, this.index, this.color, this.rose, this.xy);
   final List<GestureSample> track;
   final int index;
   final Color color;
+  final Color rose;
   final bool xy;
 
   @override
@@ -251,12 +294,18 @@ class _Trail extends CustomPainter {
       rect,
       Paint()
         ..shader = RadialGradient(
-          colors: [color.withValues(alpha: .03), color.withValues(alpha: .17)],
+          center: const Alignment(-.18, -.25),
+          radius: .85,
+          colors: [
+            color.withValues(alpha: .22),
+            color.withValues(alpha: .075),
+            rose.withValues(alpha: .15),
+          ],
         ).createShader(rect),
     );
     final line = Paint()
       ..style = PaintingStyle.stroke
-      ..color = color.withValues(alpha: .16);
+      ..color = color.withValues(alpha: .18);
     for (var i = 1; i <= 10; i++) {
       if (xy) {
         canvas.drawLine(
@@ -283,12 +332,13 @@ class _Trail extends CustomPainter {
         at(i),
         line
           ..strokeWidth = 2 + 9 * f
-          ..color = color.withValues(alpha: f * f),
+          ..color = Color.lerp(color, rose, f)!.withValues(alpha: f * f),
       );
     }
     final p = at(index);
-    canvas.drawCircle(p, 22, Paint()..color = color.withValues(alpha: .24));
-    canvas.drawCircle(p, 10, Paint()..color = color);
+    canvas.drawCircle(p, 24, Paint()..color = rose.withValues(alpha: .23));
+    canvas.drawCircle(p, 12, Paint()..color = Colors.white);
+    canvas.drawCircle(p, 9, Paint()..color = rose);
     if (!xy) {
       for (var i = 0; i < 10; i++) {
         canvas.drawCircle(

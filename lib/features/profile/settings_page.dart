@@ -11,25 +11,130 @@ import '../../core/models/device_profile.dart';
 import '../../core/security/app_lock.dart';
 import '../../core/storage/local_store.dart';
 import '../../core/storage/settings_controller.dart';
-import '../../core/theme/noctwave_theme.dart';
+import '../../core/theme/noctwave_sheet.dart';
 import '../debug/debug_page.dart';
-import 'color_picker_dialog.dart';
 import 'ai_settings.dart';
+import 'color_picker_dialog.dart';
 
-/// Подстраница «Настройки»: внешний вид, модули, приватность, данные,
-/// Debug Mode. Открывается кнопкой со страницы профиля.
-class SettingsPage extends StatefulWidget {
+enum _Section {
+  appearance('Оформление'),
+  controls('Пульт и СТОП'),
+  privacy('Вход и защита'),
+  backup('Резервные копии'),
+  developer('Разработчик');
+
+  const _Section(this.title);
+  final String title;
+}
+
+class SettingsPage extends StatelessWidget {
   const SettingsPage({super.key, required this.controller});
 
   final SettingsController controller;
 
   @override
-  State<SettingsPage> createState() => _SettingsPageState();
+  Widget build(BuildContext context) {
+    final theme = Theme.of(context);
+    final scheme = theme.colorScheme;
+    Widget link(IconData icon, String title, String subtitle, Widget page) =>
+        ListTile(
+          minTileHeight: 76,
+          leading: CircleAvatar(
+            backgroundColor: scheme.primaryContainer,
+            foregroundColor: scheme.onPrimaryContainer,
+            child: Icon(icon, size: 21),
+          ),
+          title: Text(title),
+          subtitle: Text(subtitle, style: theme.textTheme.bodySmall),
+          trailing: Icon(
+            Icons.chevron_right_rounded,
+            color: scheme.onSurfaceVariant,
+          ),
+          onTap: () => Navigator.push(
+            context,
+            MaterialPageRoute<void>(builder: (_) => page),
+          ),
+        );
+    Widget section(_Section item, IconData icon, String subtitle) =>
+        link(icon, item.title, subtitle, _SettingsSection(item, controller));
+
+    return ListenableBuilder(
+      listenable: controller,
+      builder: (context, _) => Scaffold(
+        appBar: AppBar(title: const Text('Настройки')),
+        body: ListView(
+          padding: const EdgeInsets.fromLTRB(20, 8, 20, 24),
+          children: [
+            _group([
+              section(
+                _Section.appearance,
+                Icons.palette_outlined,
+                'Тема, цвет и пульсация',
+              ),
+              section(
+                _Section.controls,
+                Icons.tune_rounded,
+                'Отклик, таймер и кнопка «−»',
+              ),
+              link(
+                Icons.auto_awesome_rounded,
+                'Подключение ИИ',
+                'Провайдер и модель',
+                const AiSettings(),
+              ),
+            ]),
+            _group([
+              section(
+                _Section.privacy,
+                Icons.lock_outline_rounded,
+                'PIN и биометрия',
+              ),
+              section(
+                _Section.backup,
+                Icons.folder_outlined,
+                'Устройства и ритмы',
+              ),
+            ]),
+            if (controller.settings.debugModeEnabled)
+              _group([
+                section(
+                  _Section.developer,
+                  Icons.bug_report_outlined,
+                  'Диагностика BLE',
+                ),
+              ]),
+          ],
+        ),
+      ),
+    );
+  }
+
+  Widget _group(List<Widget> items) => Card(
+    margin: const EdgeInsets.only(bottom: 16),
+    clipBehavior: Clip.antiAlias,
+    child: Column(
+      children: [
+        for (final (index, item) in items.indexed) ...[
+          if (index > 0) const Divider(height: 1, indent: 72, endIndent: 16),
+          item,
+        ],
+      ],
+    ),
+  );
 }
 
-class _SettingsPageState extends State<SettingsPage> {
-  final TxLog _txLog = TxLog();
-  final AppLock _lock = AppLock();
+class _SettingsSection extends StatefulWidget {
+  const _SettingsSection(this.section, this.controller);
+  final _Section section;
+  final SettingsController controller;
+
+  @override
+  State<_SettingsSection> createState() => _SettingsSectionState();
+}
+
+class _SettingsSectionState extends State<_SettingsSection> {
+  late final TxLog _txLog = TxLog();
+  late final AppLock _lock = AppLock();
 
   AppSettings get _settings => widget.controller.settings;
   LocalStore get _store => widget.controller.store;
@@ -39,30 +144,54 @@ class _SettingsPageState extends State<SettingsPage> {
   // ── Тема ────────────────────────────────────────────────────────────
 
   Widget _themeSelector() {
-    return Padding(
-      padding: const EdgeInsets.symmetric(vertical: 8),
-      child: SegmentedButton<String>(
-        segments: const <ButtonSegment<String>>[
-          ButtonSegment(
-            value: 'system',
-            label: Text('Система'),
-            icon: Icon(Icons.brightness_auto),
+    final theme = Theme.of(context);
+    final colors = theme.colorScheme;
+    final vertical = MediaQuery.textScalerOf(context).scale(14) > 17;
+    Widget option(String key, String title, IconData icon) {
+      final selected = key == _settings.themeMode;
+      final button = Semantics(
+        selected: selected,
+        child: OutlinedButton(
+          onPressed: () =>
+              unawaited(_update(_settings.copyWith(themeMode: key))),
+          style: OutlinedButton.styleFrom(
+            padding: const EdgeInsets.symmetric(vertical: 12),
+            backgroundColor: selected
+                ? colors.primaryContainer
+                : colors.surface,
+            foregroundColor: selected
+                ? colors.onPrimaryContainer
+                : colors.onSurfaceVariant,
+            side: BorderSide(
+              color: selected ? colors.primary : colors.outlineVariant,
+            ),
           ),
-          ButtonSegment(
-            value: 'dark',
-            label: Text('Тёмная'),
-            icon: Icon(Icons.dark_mode),
+          child: Flex(
+            mainAxisSize: MainAxisSize.min,
+            direction: vertical ? Axis.horizontal : Axis.vertical,
+            spacing: 6,
+            children: [
+              Icon(icon, size: 22),
+              Text(title, textAlign: TextAlign.center),
+            ],
           ),
-          ButtonSegment(
-            value: 'light',
-            label: Text('Светлая'),
-            icon: Icon(Icons.light_mode),
-          ),
-        ],
-        selected: <String>{_settings.themeMode},
-        onSelectionChanged: (s) =>
-            unawaited(_update(_settings.copyWith(themeMode: s.first))),
-      ),
+        ),
+      );
+      return vertical ? button : Expanded(child: button);
+    }
+
+    return Flex(
+      direction: vertical ? Axis.vertical : Axis.horizontal,
+      crossAxisAlignment: vertical
+          ? CrossAxisAlignment.stretch
+          : CrossAxisAlignment.center,
+      spacing: 6,
+      mainAxisSize: MainAxisSize.min,
+      children: [
+        option('system', 'Система', Icons.contrast_rounded),
+        option('dark', 'Тёмная', Icons.dark_mode_outlined),
+        option('light', 'Светлая', Icons.light_mode_outlined),
+      ],
     );
   }
 
@@ -81,32 +210,45 @@ class _SettingsPageState extends State<SettingsPage> {
     final isCustom = !_accentPresets.any(
       (p) => p.$2 == _settings.accentColorValue,
     );
-    return Padding(
-      padding: const EdgeInsets.symmetric(vertical: 8),
-      child: Wrap(
-        spacing: 12,
-        runSpacing: 12,
-        children: <Widget>[
-          for (final (name, value) in _accentPresets)
-            _AccentDot(
-              color: Color(value),
-              label: name,
-              selected: _settings.accentColorValue == value,
-              onTap: () => unawaited(
-                _update(_settings.copyWith(accentColorValue: value)),
+    return Column(
+      children: [
+        Row(
+          children: [
+            Expanded(
+              child: Text(
+                'Акцентный цвет',
+                style: Theme.of(context).textTheme.titleSmall,
               ),
             ),
-          _AccentDot(
-            color: isCustom
-                ? Color(_settings.accentColorValue)
-                : NoctwaveColors.of(context).outline,
-            label: 'Свой цвет',
-            selected: isCustom,
-            icon: isCustom ? null : Icons.colorize,
-            onTap: () => unawaited(_pickCustomColor()),
-          ),
-        ],
-      ),
+            _AccentDot(
+              color: isCustom
+                  ? Color(_settings.accentColorValue)
+                  : Theme.of(context).colorScheme.primaryContainer,
+              label: 'Свой цвет',
+              selected: isCustom,
+              icon: Icons.colorize,
+              onTap: () => unawaited(_pickCustomColor()),
+            ),
+          ],
+        ),
+        Row(
+          children: [
+            for (final (name, value) in _accentPresets)
+              Expanded(
+                child: Center(
+                  child: _AccentDot(
+                    color: Color(value),
+                    label: name,
+                    selected: _settings.accentColorValue == value,
+                    onTap: () => unawaited(
+                      _update(_settings.copyWith(accentColorValue: value)),
+                    ),
+                  ),
+                ),
+              ),
+          ],
+        ),
+      ],
     );
   }
 
@@ -122,7 +264,7 @@ class _SettingsPageState extends State<SettingsPage> {
   // ── PIN / биометрия ─────────────────────────────────────────────────
 
   Future<void> _setPin() async {
-    final pin = await _pinDialog('Новый PIN (4–6 цифр)', confirm: true);
+    final pin = await _newPin();
     if (pin == null) return;
     await _update(_settings.copyWith(appPinHash: AppLock.hashPin(pin)));
     if (!mounted) return;
@@ -159,50 +301,58 @@ class _SettingsPageState extends State<SettingsPage> {
     await _update(_settings.copyWith(biometricUnlock: true));
   }
 
-  Future<String?> _pinDialog(String title, {bool confirm = false}) async {
-    final c1 = TextEditingController();
-    final c2 = TextEditingController();
-    return showDialog<String>(
-      context: context,
-      builder: (dialogContext) => AlertDialog(
-        title: Text(title),
-        content: Column(
+  Future<String?> _newPin() {
+    final form = GlobalKey<FormState>();
+    var pin = '';
+    return showNoctwaveSheet<String>(
+      context,
+      title: 'Новый PIN',
+      subtitle: 'Придумай код из 4–6 цифр для входа в приложение.',
+      builder: (ctx) => Form(
+        key: form,
+        child: Column(
           mainAxisSize: MainAxisSize.min,
+          crossAxisAlignment: CrossAxisAlignment.stretch,
           children: <Widget>[
-            TextField(
-              controller: c1,
+            TextFormField(
+              autofocus: true,
+              keyboardType: TextInputType.number,
+              textInputAction: TextInputAction.next,
+              obscureText: true,
+              maxLength: 6,
+              decoration: const InputDecoration(
+                labelText: 'PIN',
+                errorMaxLines: 2,
+              ),
+              onChanged: (value) => pin = value,
+              validator: (_) => RegExp(r'^[0-9]{4,6}$').hasMatch(pin)
+                  ? null
+                  : 'Введи от 4 до 6 цифр',
+            ),
+            const SizedBox(height: 8),
+            TextFormField(
               keyboardType: TextInputType.number,
               obscureText: true,
               maxLength: 6,
-              decoration: const InputDecoration(labelText: 'PIN'),
-            ),
-            if (confirm)
-              TextField(
-                controller: c2,
-                keyboardType: TextInputType.number,
-                obscureText: true,
-                maxLength: 6,
-                decoration: const InputDecoration(labelText: 'Повторите PIN'),
+              decoration: const InputDecoration(
+                labelText: 'Повтори PIN',
+                errorMaxLines: 2,
               ),
+              validator: (value) => value == pin ? null : 'Коды не совпадают',
+            ),
+            const SizedBox(height: 12),
+            FilledButton(
+              onPressed: () {
+                if (form.currentState!.validate()) Navigator.pop(ctx, pin);
+              },
+              child: const Text('Сохранить'),
+            ),
+            TextButton(
+              onPressed: () => Navigator.pop(ctx),
+              child: const Text('Отмена'),
+            ),
           ],
         ),
-        actions: <Widget>[
-          TextButton(
-            onPressed: () => Navigator.pop(dialogContext),
-            child: const Text('Отмена'),
-          ),
-          FilledButton(
-            onPressed: () {
-              final p1 = c1.text.trim();
-              if (p1.length < 4 || p1.length > 6 || int.tryParse(p1) == null) {
-                return;
-              }
-              if (confirm && c2.text.trim() != p1) return;
-              Navigator.pop(dialogContext, p1);
-            },
-            child: const Text('Сохранить'),
-          ),
-        ],
       ),
     );
   }
@@ -260,158 +410,139 @@ class _SettingsPageState extends State<SettingsPage> {
 
   @override
   Widget build(BuildContext context) {
-    final colors = NoctwaveColors.of(context);
     return ListenableBuilder(
       listenable: widget.controller,
       builder: (context, _) => Scaffold(
-        appBar: AppBar(title: const Text('Настройки')),
+        appBar: AppBar(title: Text(widget.section.title)),
         body: ListView(
-          padding: const EdgeInsets.all(16),
+          padding: const EdgeInsets.fromLTRB(20, 8, 20, 24),
           children: <Widget>[
-            _section('Внешний вид и отклик', colors),
-            _themeSelector(),
-            Padding(
-              padding: const EdgeInsets.only(top: 8, bottom: 4),
-              child: Text(
-                'Акцентный цвет',
-                style: TextStyle(color: colors.textSecondary, fontSize: 13),
+            Card(
+              margin: EdgeInsets.zero,
+              clipBehavior: Clip.antiAlias,
+              child: ListTileTheme.merge(
+                iconColor: Theme.of(context).colorScheme.onSurfaceVariant,
+                contentPadding: const EdgeInsets.symmetric(horizontal: 16),
+                child: Column(children: _controls()),
               ),
             ),
-            _accentPicker(),
-            SwitchListTile(
-              title: const Text('Тактильный отклик'),
-              subtitle: const Text('Вибрация при переключении режимов и СТОП'),
-              value: _settings.hapticsEnabled,
-              onChanged: (v) =>
-                  unawaited(_update(_settings.copyWith(hapticsEnabled: v))),
-            ),
-            SwitchListTile(
-              title: const Text('Пульсация интерфейса'),
-              subtitle: const Text('Мягкое свечение в такт интенсивности'),
-              value: _settings.pulseAnimation,
-              onChanged: (v) =>
-                  unawaited(_update(_settings.copyWith(pulseAnimation: v))),
-            ),
-            _section('Функции и модули', colors),
-            ListTile(
-              leading: const Icon(Icons.auto_awesome),
-              title: const Text('Подключение ИИ'),
-              trailing: const Icon(Icons.chevron_right),
-              onTap: () => Navigator.push(
-                context,
-                MaterialPageRoute<void>(builder: (_) => const AiSettings()),
-              ),
-            ),
-            SwitchListTile(
-              title: const Text('Таймер Кегеля'),
-              value: _settings.kegelModule,
-              onChanged: (v) =>
-                  unawaited(_update(_settings.copyWith(kegelModule: v))),
-            ),
-            SwitchListTile(
-              title: const Text('Авто-СТОП при выходе'),
-              subtitle: const Text(
-                'Останавливать устройство при возврате '
-                'к списку устройств',
-              ),
-              value: _settings.autoStopOnExit,
-              onChanged: (v) =>
-                  unawaited(_update(_settings.copyWith(autoStopOnExit: v))),
-            ),
-            _section('Приватность и безопасность', colors),
-            SwitchListTile(
-              title: const Text('Громкость вниз = Экстренный СТОП'),
-              subtitle: const Text('Работает и на OLED-замке'),
-              value: _settings.volumeDownStop,
-              onChanged: (v) =>
-                  unawaited(_update(_settings.copyWith(volumeDownStop: v))),
-            ),
-            ListTile(
-              leading: Icon(Icons.pin_outlined, color: colors.textSecondary),
-              title: Text(
-                _settings.appPinHash == null
-                    ? 'Установить PIN'
-                    : 'Изменить PIN',
-              ),
-              onTap: () => unawaited(_setPin()),
-            ),
-            if (_settings.appPinHash != null)
-              ListTile(
-                leading: Icon(
-                  Icons.lock_open_outlined,
-                  color: colors.textSecondary,
-                ),
-                title: const Text('Отключить блокировку'),
-                onTap: () => unawaited(_removePin()),
-              ),
-            SwitchListTile(
-              title: const Text('FaceID / TouchID'),
-              subtitle: const Text('Разблокировка биометрией'),
-              value: _settings.biometricUnlock,
-              onChanged: (v) => unawaited(_toggleBiometric(v)),
-            ),
-            _section('Данные', colors),
-            ListTile(
-              leading: Icon(
-                Icons.ios_share_outlined,
-                color: colors.textSecondary,
-              ),
-              title: const Text('Экспорт базы в JSON'),
-              subtitle: const Text('Сохранить в Файлы или отправить'),
-              onTap: () => unawaited(_exportBackup()),
-            ),
-            ListTile(
-              leading: Icon(
-                Icons.file_open_outlined,
-                color: colors.textSecondary,
-              ),
-              title: const Text('Импорт базы из JSON'),
-              onTap: () => unawaited(_importBackup()),
-            ),
-            if (_settings.debugModeEnabled) ...<Widget>[
-              _section('Разработчик', colors),
-              SwitchListTile(
-                title: const Text('Режим разработчика'),
-                subtitle: const Text(
-                  'HEX-инжектор · инспектор пакетов · тюнинг движка',
-                ),
-                value: _settings.debugModeEnabled,
-                onChanged: (v) =>
-                    unawaited(_update(_settings.copyWith(debugModeEnabled: v))),
-              ),
-              ListTile(
-                leading: Icon(
-                  Icons.bug_report_outlined,
-                  color: Theme.of(context).colorScheme.primary,
-                ),
-                title: const Text('Открыть Debug Mode'),
-                onTap: () {
-                  Navigator.of(context).push(
-                    MaterialPageRoute<void>(
-                      builder: (_) => DebugPage(store: _store, txLog: _txLog),
-                    ),
-                  );
-                },
-              ),
-            ],
           ],
         ),
       ),
     );
   }
 
-  Widget _section(String title, NoctwaveColors colors) => Padding(
-    padding: const EdgeInsets.only(top: 16, bottom: 8),
-    child: Text(
-      title.toUpperCase(),
-      style: TextStyle(
-        fontSize: 12,
-        letterSpacing: 1.2,
-        color: colors.textSecondary,
-        fontWeight: FontWeight.w600,
+  List<Widget> _controls() => switch (widget.section) {
+    _Section.appearance => [
+      Padding(
+        padding: const EdgeInsets.fromLTRB(12, 12, 12, 4),
+        child: Column(
+          crossAxisAlignment: CrossAxisAlignment.stretch,
+          children: [
+            _themeSelector(),
+            const SizedBox(height: 10),
+            _accentPicker(),
+          ],
+        ),
       ),
-    ),
-  );
+      const Divider(height: 1, indent: 16, endIndent: 16),
+      SwitchListTile(
+        title: const Text('Пульсация'),
+        subtitle: const Text('Подсветка в такт интенсивности'),
+        value: _settings.pulseAnimation,
+        onChanged: (v) =>
+            unawaited(_update(_settings.copyWith(pulseAnimation: v))),
+      ),
+    ],
+    _Section.controls => [
+      SwitchListTile(
+        title: const Text('Тактильный отклик'),
+        subtitle: const Text('При смене режима и нажатии СТОП'),
+        value: _settings.hapticsEnabled,
+        onChanged: (v) =>
+            unawaited(_update(_settings.copyWith(hapticsEnabled: v))),
+      ),
+      SwitchListTile(
+        title: const Text('Таймер Кегеля'),
+        value: _settings.kegelModule,
+        onChanged: (v) =>
+            unawaited(_update(_settings.copyWith(kegelModule: v))),
+      ),
+      SwitchListTile(
+        title: const Text('СТОП по кнопке «−»'),
+        subtitle: const Text('Уменьшение громкости, даже под замком'),
+        value: _settings.volumeDownStop,
+        onChanged: (v) =>
+            unawaited(_update(_settings.copyWith(volumeDownStop: v))),
+      ),
+      const ListTile(
+        leading: Icon(Icons.shield_outlined),
+        title: Text('При выходе пульт отправляет СТОП'),
+      ),
+    ],
+    _Section.privacy => [
+      ListTile(
+        leading: const Icon(Icons.pin_outlined),
+        title: Text(
+          _settings.appPinHash == null ? 'Установить PIN' : 'Изменить PIN',
+        ),
+        onTap: () => unawaited(_setPin()),
+      ),
+      if (_settings.appPinHash != null)
+        ListTile(
+          leading: const Icon(Icons.lock_open_outlined),
+          title: const Text('Отключить блокировку'),
+          onTap: () => unawaited(_removePin()),
+        ),
+      SwitchListTile(
+        title: const Text('Биометрия'),
+        subtitle: const Text('Вход по лицу или отпечатку'),
+        value: _settings.biometricUnlock,
+        onChanged: (v) => unawaited(_toggleBiometric(v)),
+      ),
+    ],
+    _Section.backup => [
+      ListTile(
+        leading: const Icon(Icons.ios_share_outlined),
+        title: const Text('Экспорт базы в JSON'),
+        subtitle: const Text('Сохранить или поделиться'),
+        onTap: () => unawaited(_exportBackup()),
+      ),
+      ListTile(
+        leading: const Icon(Icons.file_open_outlined),
+        title: const Text('Импорт базы из JSON'),
+        subtitle: const Text('Заменит текущие устройства и ритмы'),
+        onTap: () => unawaited(_importBackup()),
+      ),
+    ],
+    _Section.developer => [
+      SwitchListTile(
+        title: const Text('Режим разработчика'),
+        subtitle: const Text(
+          'HEX-инжектор · инспектор пакетов · тюнинг движка',
+        ),
+        value: _settings.debugModeEnabled,
+        onChanged: (v) {
+          unawaited(_update(_settings.copyWith(debugModeEnabled: v)));
+          if (!v) Navigator.pop(context);
+        },
+      ),
+      ListTile(
+        leading: Icon(
+          Icons.bug_report_outlined,
+          color: Theme.of(context).colorScheme.primary,
+        ),
+        title: const Text('Открыть Debug Mode'),
+        onTap: () {
+          Navigator.of(context).push(
+            MaterialPageRoute<void>(
+              builder: (_) => DebugPage(store: _store, txLog: _txLog),
+            ),
+          );
+        },
+      ),
+    ],
+  };
 }
 
 class _AccentDot extends StatelessWidget {
@@ -431,33 +562,26 @@ class _AccentDot extends StatelessWidget {
 
   @override
   Widget build(BuildContext context) {
-    return Tooltip(
-      message: label,
-      child: GestureDetector(
-        onTap: onTap,
-        child: Container(
-          width: 40,
-          height: 40,
-          decoration: BoxDecoration(
-            color: color,
-            shape: BoxShape.circle,
-            border: Border.all(
-              color: selected
-                  ? NoctwaveColors.of(context).textPrimary
-                  : Colors.transparent,
-              width: 3,
-            ),
-          ),
-          child: selected
-              ? const Icon(Icons.check, color: Colors.white, size: 20)
-              : (icon != null
-                    ? Icon(
-                        icon,
-                        color: NoctwaveColors.of(context).textPrimary,
-                        size: 20,
-                      )
-                    : null),
+    return Semantics(
+      selected: selected,
+      child: IconButton(
+        tooltip: label,
+        onPressed: onTap,
+        style: IconButton.styleFrom(
+          foregroundColor: color.computeLuminance() > .179
+              ? Colors.black
+              : Colors.white,
+          backgroundColor: color,
+          minimumSize: const Size.square(36),
+          padding: EdgeInsets.zero,
+          side: selected
+              ? BorderSide(
+                  width: 2,
+                  color: Theme.of(context).colorScheme.onSurface,
+                )
+              : null,
         ),
+        icon: Icon(icon ?? (selected ? Icons.check_rounded : null), size: 20),
       ),
     );
   }

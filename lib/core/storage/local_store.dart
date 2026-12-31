@@ -47,10 +47,16 @@ class LocalStore {
   Future<void> saveDevices(List<DeviceProfile> devices) async {
     final ids = devices.map((d) => d.id).toSet();
     final removed = loadDevices().where((d) => !ids.contains(d.id)).toList();
-    await _prefs.setString(
-      _devicesKey,
-      jsonEncode(devices.map((d) => d.toJson()).toList()),
-    );
+    final json = jsonEncode(devices.map((d) => d.toJson()).toList());
+    try {
+      if (!await _prefs.setString(_devicesKey, json)) {
+        throw StateError('Не удалось сохранить список устройств');
+      }
+    } catch (_) {
+      // SharedPreferences обновляет кэш ещё до записи на диск.
+      await _prefs.reload();
+      rethrow;
+    }
     for (final device in removed) {
       await _prefs.remove('noctwave.ai.draft.${device.id}');
     }

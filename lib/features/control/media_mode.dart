@@ -9,6 +9,7 @@ import 'package:video_player/video_player.dart';
 import '../../core/engine/funscript.dart';
 import '../../core/engine/pcm_decoder.dart';
 import '../../core/theme/noctwave_theme.dart';
+import 'waveform.dart';
 
 /// Режим «Медиа» — объединённые Музыка и Видео (ТЗ 4.4 / 4.5).
 ///
@@ -35,6 +36,8 @@ class _MediaModeState extends State<MediaMode> {
         Padding(
           padding: const EdgeInsets.fromLTRB(16, 8, 16, 0),
           child: SegmentedButton<bool>(
+            expandedInsets: EdgeInsets.zero,
+            showSelectedIcon: false,
             segments: const <ButtonSegment<bool>>[
               ButtonSegment(
                 value: false,
@@ -63,6 +66,52 @@ class _MediaModeState extends State<MediaMode> {
       ],
     );
   }
+}
+
+Widget _mediaPicker(
+  BuildContext context, {
+  required bool video,
+  required VoidCallback onPick,
+}) {
+  final scheme = Theme.of(context).colorScheme;
+  return Center(
+    child: SingleChildScrollView(
+      padding: const EdgeInsets.all(20),
+      child: Column(
+        children: [
+          CircleAvatar(
+            radius: 34,
+            backgroundColor: scheme.primaryContainer,
+            foregroundColor: scheme.onPrimaryContainer,
+            child: Icon(
+              video ? Icons.movie_outlined : Icons.graphic_eq_rounded,
+              size: 32,
+            ),
+          ),
+          const SizedBox(height: 18),
+          Text(
+            video ? 'Видео с телефона' : 'Музыка с телефона',
+            style: Theme.of(context).textTheme.titleLarge,
+            textAlign: TextAlign.center,
+          ),
+          const SizedBox(height: 6),
+          Text(
+            video
+                ? 'К видео можно добавить файл .funscript'
+                : 'MP3 · M4A · WAV · FLAC',
+            textAlign: TextAlign.center,
+            style: TextStyle(color: scheme.onSurfaceVariant),
+          ),
+          const SizedBox(height: 20),
+          FilledButton.icon(
+            icon: const Icon(Icons.folder_open_rounded),
+            label: Text(video ? 'Выбрать видеофайл' : 'Выбрать аудио'),
+            onPressed: onPick,
+          ),
+        ],
+      ),
+    ),
+  );
 }
 
 // ── Аудио ─────────────────────────────────────────────────────────────
@@ -156,78 +205,80 @@ class _AudioPanelState extends State<_AudioPanel> {
   Widget build(BuildContext context) {
     final colors = widget.colors;
     if (_fileName == null) {
-      return Center(
-        child: OutlinedButton.icon(
-          icon: const Icon(Icons.audio_file_outlined),
-          label: const Text('Выбрать аудио (MP3/M4A/WAV/FLAC)'),
-          onPressed: () => unawaited(_pickFile()),
-        ),
+      return _mediaPicker(
+        context,
+        video: false,
+        onPick: () => unawaited(_pickFile()),
       );
     }
     return ListView(
       padding: const EdgeInsets.all(16),
       children: <Widget>[
-        Text(_fileName!,
-            maxLines: 1,
-            overflow: TextOverflow.ellipsis,
-            style: TextStyle(color: colors.textSecondary)),
-        const SizedBox(height: 12),
-        ClipRRect(
-          borderRadius: BorderRadius.circular(8),
-          child: LinearProgressIndicator(
-            value: _level,
-            minHeight: 12,
-            backgroundColor: colors.outline,
-            valueColor: AlwaysStoppedAnimation<Color>(
-              NoctwavePalette.accentForIntensity(_level, from: Theme.of(context).colorScheme.primary),
-            ),
-          ),
+        SignalPanel(
+          title: _fileName!,
+          icon: Icons.music_note_rounded,
+          level: _level,
         ),
         const SizedBox(height: 12),
         Slider(
           value: _duration.inMilliseconds == 0
               ? 0
-              : (_position.inMilliseconds / _duration.inMilliseconds).clamp(0.0, 1.0),
-          onChanged: (v) => unawaited(_player.seek(
-            Duration(milliseconds: (v * _duration.inMilliseconds).round()),
-          )),
+              : (_position.inMilliseconds / _duration.inMilliseconds).clamp(
+                  0.0,
+                  1.0,
+                ),
+          onChanged: (v) => unawaited(
+            _player.seek(
+              Duration(milliseconds: (v * _duration.inMilliseconds).round()),
+            ),
+          ),
         ),
         Row(
           mainAxisAlignment: MainAxisAlignment.spaceBetween,
           children: <Widget>[
-            Text(_fmt(_position), style: TextStyle(color: colors.textSecondary)),
-            Text(_fmt(_duration), style: TextStyle(color: colors.textSecondary)),
+            Text(
+              _fmt(_position),
+              style: TextStyle(color: colors.textSecondary),
+            ),
+            Text(
+              _fmt(_duration),
+              style: TextStyle(color: colors.textSecondary),
+            ),
           ],
         ),
         const SizedBox(height: 8),
-        Row(
-          mainAxisAlignment: MainAxisAlignment.center,
+        Wrap(
+          alignment: WrapAlignment.center,
+          crossAxisAlignment: WrapCrossAlignment.center,
+          spacing: 12,
           children: <Widget>[
             IconButton.outlined(
+              tooltip: 'Назад на 10 секунд',
               icon: const Icon(Icons.replay_10),
               onPressed: () => unawaited(
-                  _player.seek(_position - const Duration(seconds: 10))),
+                _player.seek(_position - const Duration(seconds: 10)),
+              ),
             ),
-            const SizedBox(width: 12),
             FilledButton.icon(
               icon: Icon(_playing ? Icons.pause : Icons.play_arrow),
               label: Text(_playing ? 'Пауза' : 'Играть'),
               onPressed: () =>
                   unawaited(_playing ? _player.pause() : _player.play()),
             ),
-            const SizedBox(width: 12),
             IconButton.outlined(
+              tooltip: 'Вперёд на 10 секунд',
               icon: const Icon(Icons.forward_10),
               onPressed: () => unawaited(
-                  _player.seek(_position + const Duration(seconds: 10))),
+                _player.seek(_position + const Duration(seconds: 10)),
+              ),
             ),
           ],
         ),
         const SizedBox(height: 12),
         Text(
           _analyser.isReady
-              ? 'Анализ низких частот 40–150 Гц по PCM трека (FFT).'
-              : 'Синтетическая огибающая: нативный PCM-декодер доступен на iOS.',
+              ? 'Ритм следует за басами трека (40–150 Гц).'
+              : 'Ритм рассчитывается по времени трека, без анализа звука.',
           style: TextStyle(color: colors.textSecondary, fontSize: 12),
         ),
         const SizedBox(height: 8),
@@ -300,9 +351,9 @@ class _VideoPanelState extends State<_VideoPanel> {
       });
     } on FormatException {
       if (!mounted) return;
-      ScaffoldMessenger.of(context).showSnackBar(
-        const SnackBar(content: Text('Некорректный .funscript')),
-      );
+      ScaffoldMessenger.of(
+        context,
+      ).showSnackBar(const SnackBar(content: Text('Некорректный .funscript')));
     }
   }
 
@@ -332,12 +383,10 @@ class _VideoPanelState extends State<_VideoPanel> {
     final colors = widget.colors;
     final controller = _controller;
     if (controller == null) {
-      return Center(
-        child: OutlinedButton.icon(
-          icon: const Icon(Icons.video_library_outlined),
-          label: const Text('Выбрать видеофайл'),
-          onPressed: () => unawaited(_pickVideo()),
-        ),
+      return _mediaPicker(
+        context,
+        video: true,
+        onPick: () => unawaited(_pickVideo()),
       );
     }
     return Stack(
@@ -349,11 +398,14 @@ class _VideoPanelState extends State<_VideoPanel> {
           ),
         ),
         Positioned(
-          left: 0,
-          right: 0,
-          bottom: 0,
+          left: 12,
+          right: 12,
+          bottom: 8,
           child: Container(
-            color: colors.background.withValues(alpha: 0.75),
+            decoration: BoxDecoration(
+              color: colors.surface.withValues(alpha: .96),
+              borderRadius: BorderRadius.circular(24),
+            ),
             padding: const EdgeInsets.all(12),
             child: Column(
               mainAxisSize: MainAxisSize.min,
@@ -361,6 +413,7 @@ class _VideoPanelState extends State<_VideoPanel> {
                 Row(
                   children: <Widget>[
                     IconButton(
+                      tooltip: controller.value.isPlaying ? 'Пауза' : 'Играть',
                       icon: Icon(
                         controller.value.isPlaying
                             ? Icons.pause
@@ -391,18 +444,21 @@ class _VideoPanelState extends State<_VideoPanel> {
                     ),
                   ],
                 ),
-                Row(
+                Wrap(
+                  spacing: 8,
+                  alignment: WrapAlignment.center,
                   children: <Widget>[
                     ChoiceChip(
-                      label: const Text('Звук видео'),
+                      label: const Text('По времени'),
                       selected: _syncSource == 'audio',
                       onSelected: (_) => setState(() => _syncSource = 'audio'),
                     ),
-                    const SizedBox(width: 8),
                     ChoiceChip(
-                      label: Text(_funscript == null
-                          ? 'Funscript…'
-                          : 'Funscript (${_funscript!.actions.length})'),
+                      label: Text(
+                        _funscript == null
+                            ? 'Funscript…'
+                            : 'Funscript (${_funscript!.actions.length})',
+                      ),
                       selected: _syncSource == 'funscript',
                       onSelected: (_) {
                         if (_funscript == null) {
@@ -412,22 +468,14 @@ class _VideoPanelState extends State<_VideoPanel> {
                         }
                       },
                     ),
-                    const Spacer(),
-                    ClipRRect(
-                      borderRadius: BorderRadius.circular(4),
-                      child: SizedBox(
-                        width: 60,
-                        child: LinearProgressIndicator(
-                          value: _level,
-                          minHeight: 8,
-                          backgroundColor: colors.outline,
-                          valueColor: AlwaysStoppedAnimation<Color>(
-                            NoctwavePalette.accentForIntensity(_level, from: Theme.of(context).colorScheme.primary),
-                          ),
-                        ),
-                      ),
-                    ),
                   ],
+                ),
+                const SizedBox(height: 8),
+                LinearProgressIndicator(
+                  value: _level,
+                  semanticsLabel: 'Уровень сигнала',
+                  borderRadius: BorderRadius.circular(4),
+                  backgroundColor: colors.outline,
                 ),
               ],
             ),

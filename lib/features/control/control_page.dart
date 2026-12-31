@@ -1,4 +1,5 @@
 import 'dart:async';
+import 'dart:math' as math;
 
 import 'package:material_ui/material_ui.dart';
 import 'package:flutter/services.dart';
@@ -15,8 +16,11 @@ import '../../core/models/device_profile.dart';
 import '../../core/storage/local_store.dart';
 import '../../core/system/lifecycle_watcher.dart';
 import '../../core/system/system_controls.dart';
+import '../../core/theme/noctwave_sheet.dart';
 import '../../core/theme/noctwave_theme.dart';
+import '../devices/device_menu.dart';
 import 'autopilot_mode.dart';
+import 'control_modes.dart';
 import 'ai_mode.dart';
 import 'gesture_mode.dart';
 import 'kegel_mode.dart';
@@ -35,6 +39,7 @@ class ControlPage extends StatefulWidget {
     super.key,
     required this.device,
     this.store,
+    this.initialMode,
     this.accelerometerEvents,
     BleAdvertiserGateway? gateway,
     TxLog? txLog,
@@ -43,6 +48,7 @@ class ControlPage extends StatefulWidget {
 
   final DeviceProfile device;
   final LocalStore? store;
+  final String? initialMode;
   final Stream<(double, double, double)>? accelerometerEvents;
   final BleAdvertiserGateway? _injectedGateway;
   final TxLog? _injectedTxLog;
@@ -73,7 +79,9 @@ class _ControlPageState extends State<ControlPage> {
     onStopError: () {
       if (!mounted) return;
       ScaffoldMessenger.of(context).showSnackBar(
-        const SnackBar(content: Text('Ошибка отправки STOP. Проверь устройство вручную.')),
+        const SnackBar(
+          content: Text('Ошибка отправки STOP. Проверь устройство вручную.'),
+        ),
       );
     },
   );
@@ -93,31 +101,10 @@ class _ControlPageState extends State<ControlPage> {
   final PatternRecorder _recorder = PatternRecorder();
   bool _recording = false;
 
-  /// Список режимов: базовые + опциональные по настройкам Профиля (ТЗ 2).
-  /// Музыка и видео объединены в один режим «Медиа» — суть одна:
-  /// локальный файл управляет устройством через анализ звука.
-  List<String> get _available => <String>[
-    'Пульт',
-    'Жест',
-    'Ритмы',
-    'Автопилот',
-    'ИИ-пилот',
-    'Сенсоры',
-    'Микрофон',
-    'Медиа',
-    if (_settings.kegelModule) 'Кегель',
-  ];
-
   late DeviceProfile _profile = widget.device;
-  late List<String> _order = {
-    ..._profile.modeOrder.where(_available.contains),
-    ..._available,
-  }.toList();
+  late List<String> _order = orderedModes(_profile, _settings.kegelModule);
   late Set<String> _hidden = _profile.hiddenModes.toSet();
-  List<String> get _modes {
-    final visible = _order.where((m) => !_hidden.contains(m)).toList();
-    return visible.isEmpty ? _order : visible;
-  }
+  List<String> get _modes => visibleModes(_order, _hidden);
 
   int _generation = 0;
   bool _leaving = false;
@@ -147,7 +134,12 @@ class _ControlPageState extends State<ControlPage> {
       }
     };
     _lifecycle.start();
-    if (_modes.first == 'Сенсоры') unawaited(_ensureSensors());
+    final initial = _modes.indexOf(widget.initialMode ?? '');
+    if (initial > 0) {
+      _modeIndex = initial;
+      _revealMode();
+    }
+    if (_modes[_modeIndex] == 'Сенсоры') unawaited(_ensureSensors());
     for (final ch in widget.device.channels) {
       _mixer.registerStop(ch.id, ch.stopCmdHex);
     }
@@ -372,24 +364,11 @@ class _ControlPageState extends State<ControlPage> {
     final store = widget.store;
     if (store == null) return;
     // Имя можно уточнить сразу после записи (ТЗ 4.3).
-    final controller = TextEditingController(text: pattern.name);
-    final name = await showDialog<String>(
-      context: context,
-      builder: (dialogContext) => AlertDialog(
-        title: const Text('Сохранить ритм'),
-        content: TextField(controller: controller, autofocus: true),
-        actions: <Widget>[
-          TextButton(
-            onPressed: () => Navigator.pop(dialogContext),
-            child: const Text('Отбросить'),
-          ),
-          FilledButton(
-            onPressed: () =>
-                Navigator.pop(dialogContext, controller.text.trim()),
-            child: const Text('Сохранить'),
-          ),
-        ],
-      ),
+    final name = await showNameSheet(
+      context,
+      title: 'Сохранить ритм',
+      initialValue: pattern.name,
+      cancelLabel: 'Отбросить',
     );
     if (name == null || name.isEmpty) return;
     final json = pattern.toJson()..['name'] = name;
@@ -484,10 +463,16 @@ class _ControlPageState extends State<ControlPage> {
               child: Scaffold(
                 appBar: AppBar(
                   leading: IconButton(
-                    icon: const Icon(Icons.arrow_back),
+                    tooltip: 'Назад',
+                    icon: const BackButtonIcon(),
                     onPressed: _exitControl,
                   ),
-                  title: Text(_profile.name),
+                  titleSpacing: 4,
+                  title: Text(
+                    _profile.name,
+                    maxLines: 1,
+                    overflow: TextOverflow.ellipsis,
+                  ),
                   actions: <Widget>[
                     IconButton(
                       tooltip: 'Блокировка касаний',
@@ -548,8 +533,8 @@ class _ControlPageState extends State<ControlPage> {
           const SizedBox(width: 8),
           Expanded(
             child: Text(
-              'Передача прервана: приложение сворачивалось. '
-              'OLED-замок (🌙) держит экран активным.',
+              'Приложение свернулось. Проверь устройство. '
+              'Чтобы экран не гас, включи блокировку касаний.',
               style: TextStyle(fontSize: 12, color: colors.textSecondary),
             ),
           ),
@@ -563,74 +548,20 @@ class _ControlPageState extends State<ControlPage> {
     );
   }
 
-  /// Меню устройства из шапки управления: переименовать, дублировать,
-  /// удалить.
-  void _showDeviceMenu() {
-    showModalBottomSheet<void>(
-      isScrollControlled: true,
-      context: context,
-      backgroundColor: NoctwaveColors.of(context).surface,
-      shape: const RoundedRectangleBorder(
-        borderRadius: BorderRadius.vertical(top: Radius.circular(20)),
-      ),
-      builder: (sheetContext) => SafeArea(
-        child: Column(
-          mainAxisSize: MainAxisSize.min,
-          children: <Widget>[
-            const SizedBox(height: 12),
-            ListTile(
-              leading: const Icon(Icons.tune),
-              title: const Text('Настроить режимы'),
-              onTap: () {
-                Navigator.pop(sheetContext);
-                _editModes();
-              },
-            ),
-            if (widget.store != null &&
-                _profile.broadcastPrefixHex ==
-                    KnownDevices.airPrefix(KnownDevices.rawWbMse))
-              ListTile(
-                leading: const Icon(Icons.graphic_eq),
-                title: const Text('Схема команд'),
-                subtitle: const Text('Проверить каналы на отдельной копии'),
-                onTap: () {
-                  Navigator.pop(sheetContext);
-                  _copyChannels();
-                },
-              ),
-            ListTile(
-              leading: const Icon(Icons.drive_file_rename_outline),
-              title: const Text('Переименовать'),
-              onTap: () {
-                Navigator.pop(sheetContext);
-                unawaited(_renameDevice());
-              },
-            ),
-            ListTile(
-              leading: const Icon(Icons.copy_outlined),
-              title: const Text('Дублировать'),
-              onTap: () {
-                Navigator.pop(sheetContext);
-                unawaited(_duplicateDevice());
-              },
-            ),
-            ListTile(
-              leading: const Icon(
-                Icons.delete_outline,
-                color: NoctwavePalette.stop,
-              ),
-              title: const Text('Удалить устройство'),
-              onTap: () {
-                Navigator.pop(sheetContext);
-                unawaited(_deleteDevice());
-              },
-            ),
-            const SizedBox(height: 12),
-          ],
-        ),
-      ),
-    );
-  }
+  Future<void> _showDeviceMenu() => showDeviceMenu(
+    context,
+    name: _profile.name,
+    editModes: _editModes,
+    copyChannels:
+        widget.store != null &&
+            _profile.broadcastPrefixHex ==
+                KnownDevices.airPrefix(KnownDevices.rawWbMse)
+        ? _copyChannels
+        : null,
+    rename: _renameDevice,
+    duplicate: _duplicateDevice,
+    delete: _deleteDevice,
+  );
 
   Future<void> _copyChannels() async {
     final raw = KnownDevices.rawWbMse;
@@ -639,31 +570,34 @@ class _ControlPageState extends State<ControlPage> {
       KnownDevices.remoteChannel(raw, bank: 0x40),
     ];
     final options = {
-      'Пульт · 01–09': [KnownDevices.remoteChannel(raw)],
-      'Мощность · 11–19': KnownDevices.singleMotor().channels,
-      'Канал 1 · 31–39': [dual.first],
-      'Канал 2 · 41–49': [dual.last],
-      'Оба канала': dual,
+      'Пульт · 01–09': (
+        Icons.grid_view_rounded,
+        [KnownDevices.remoteChannel(raw)],
+      ),
+      'Мощность · 11–19': (
+        Icons.bolt_rounded,
+        KnownDevices.singleMotor().channels,
+      ),
+      'Канал 1 · 31–39': (Icons.looks_one_rounded, [dual.first]),
+      'Канал 2 · 41–49': (Icons.looks_two_rounded, [dual.last]),
+      'Оба канала': (Icons.graphic_eq_rounded, dual),
     };
-    final name = await showModalBottomSheet<String>(
-      context: context,
-      builder: (ctx) => SafeArea(
-        child: Column(
-          mainAxisSize: MainAxisSize.min,
-          children: [
-            const ListTile(
-              title: Text('Создать копию устройства'),
-              subtitle: Text(
-                'Выбери набор команд. Число каналов не определяет число моторов.',
-              ),
+    final name = await showNoctwaveSheet<String>(
+      context,
+      title: 'Создать копию устройства',
+      subtitle:
+          'Выбери набор команд. Число каналов не определяет число моторов.',
+      builder: (ctx) => Column(
+        mainAxisSize: MainAxisSize.min,
+        crossAxisAlignment: CrossAxisAlignment.stretch,
+        children: [
+          for (final label in options.keys)
+            WaveAction(
+              icon: options[label]!.$1,
+              title: label,
+              onTap: () => Navigator.pop(ctx, label),
             ),
-            for (final label in options.keys)
-              ListTile(
-                title: Text(label),
-                onTap: () => Navigator.pop(ctx, label),
-              ),
-          ],
-        ),
+        ],
       ),
     );
     if (name == null || !mounted) return;
@@ -672,7 +606,7 @@ class _ControlPageState extends State<ControlPage> {
       _profile.toJson()
         ..['id'] = 'channels-${DateTime.now().microsecondsSinceEpoch}'
         ..['name'] = '${_profile.name} · $name'
-        ..['channels'] = options[name]!.map((c) => c.toJson()).toList(),
+        ..['channels'] = options[name]!.$2.map((c) => c.toJson()).toList(),
     );
     await store.saveDevices(store.loadDevices()..add(copy));
     if (mounted) _exitControl();
@@ -683,83 +617,119 @@ class _ControlPageState extends State<ControlPage> {
     final hidden = {..._hidden};
     var hideSecond = _profile.hideSecondChannel;
     if (order.every(hidden.contains)) hidden.remove(order.first);
-    final apply = await showModalBottomSheet<bool>(
-      context: context,
-      isScrollControlled: true,
-      useSafeArea: true,
-      showDragHandle: true,
+    final theme = Theme.of(context);
+    final scheme = theme.colorScheme;
+    final apply = await showNoctwaveSheet<bool>(
+      context,
+      title: 'Режимы устройства',
+      scrollable: false,
       builder: (ctx) => StatefulBuilder(
-        builder: (ctx, update) => SafeArea(
-          child: SizedBox(
-            height: MediaQuery.sizeOf(ctx).height * .73,
-            child: Column(
-              children: [
-                ListTile(
-                  title: const Text('Режимы устройства'),
-                  trailing: TextButton(
-                    onPressed: () => update(() {
-                      order
-                        ..clear()
-                        ..addAll(_available);
-                      hidden.clear();
-                      hideSecond = false;
-                    }),
-                    child: const Text('Сбросить'),
-                  ),
-                ),
-                if (_profile.channels.length == 2)
-                  SwitchListTile(
-                    title: const Text('Показывать второй канал'),
-                    subtitle: Text(_profile.channels.last.name),
-                    value: !hideSecond,
-                    onChanged: (value) => update(() => hideSecond = !value),
-                  ),
-                Expanded(
-                  child: ReorderableListView.builder(
-                    buildDefaultDragHandles: false,
-                    itemCount: order.length,
-                    onReorderItem: (from, to) =>
-                        update(() => order.insert(to, order.removeAt(from))),
-                    itemBuilder: (ctx, i) {
-                      final mode = order[i];
-                      final visible = !hidden.contains(mode);
-                      return ListTile(
-                        key: ValueKey(mode),
-                        title: Text(mode),
-                        leading: ReorderableDragStartListener(
-                          index: i,
-                          child: const Padding(
-                            padding: EdgeInsets.all(10),
-                            child: Icon(Icons.drag_handle),
+        builder: (ctx, update) => SizedBox(
+          height: MediaQuery.sizeOf(ctx).height * .7,
+          child: Column(
+            children: [
+              Expanded(
+                child: ReorderableListView.builder(
+                  padding: EdgeInsets.zero,
+                  buildDefaultDragHandles: false,
+                  header: _profile.channels.length == 2
+                      ? Card(
+                          margin: const EdgeInsets.only(bottom: 12),
+                          color: scheme.primaryContainer,
+                          clipBehavior: Clip.antiAlias,
+                          child: SwitchListTile(
+                            title: const Text('Показывать второй канал'),
+                            subtitle: Text(_profile.channels.last.name),
+                            value: !hideSecond,
+                            onChanged: (value) =>
+                                update(() => hideSecond = !value),
                           ),
-                        ),
-                        trailing: Switch(
-                          value: visible,
-                          onChanged:
-                              visible &&
-                                  order
-                                          .where((m) => !hidden.contains(m))
-                                          .length ==
-                                      1
-                              ? null
-                              : (v) => update(() {
-                                  if (v) {
-                                    hidden.remove(mode);
-                                  } else {
-                                    hidden.add(mode);
-                                  }
-                                }),
-                        ),
-                      );
-                    },
+                        )
+                      : null,
+                  itemCount: order.length,
+                  onReorderItem: (from, to) =>
+                      update(() => order.insert(to, order.removeAt(from))),
+                  itemBuilder: (ctx, i) {
+                    final mode = order[i];
+                    final visible = !hidden.contains(mode);
+                    final last =
+                        visible &&
+                        order.where((m) => !hidden.contains(m)).length == 1;
+                    return Container(
+                      key: ValueKey(mode),
+                      margin: const EdgeInsets.only(bottom: 6),
+                      padding: const EdgeInsets.only(right: 8),
+                      decoration: BoxDecoration(
+                        color: scheme.onSurface.withValues(alpha: .05),
+                        borderRadius: BorderRadius.circular(18),
+                      ),
+                      child: Row(
+                        children: [
+                          ReorderableDragStartListener(
+                            index: i,
+                            child: Padding(
+                              padding: const EdgeInsets.all(12),
+                              child: Icon(
+                                Icons.drag_handle,
+                                color: scheme.onSurfaceVariant,
+                              ),
+                            ),
+                          ),
+                          Expanded(
+                            child: Text(
+                              mode,
+                              style: theme.textTheme.titleMedium?.copyWith(
+                                color: visible
+                                    ? scheme.onSurface
+                                    : scheme.onSurfaceVariant,
+                              ),
+                            ),
+                          ),
+                          Semantics(
+                            label: mode,
+                            child: Switch(
+                              value: visible,
+                              onChanged: last
+                                  ? null
+                                  : (show) => update(() {
+                                      if (show) {
+                                        hidden.remove(mode);
+                                      } else {
+                                        hidden.add(mode);
+                                      }
+                                    }),
+                            ),
+                          ),
+                        ],
+                      ),
+                    );
+                  },
+                ),
+              ),
+              const SizedBox(height: 8),
+              Row(
+                children: [
+                  Expanded(
+                    child: TextButton(
+                      onPressed: () => update(() {
+                        order
+                          ..clear()
+                          ..addAll(availableModes(_settings.kegelModule));
+                        hidden.clear();
+                        hideSecond = false;
+                      }),
+                      child: const Text('Сбросить'),
+                    ),
                   ),
-                ),
-                FilledButton(
-                  onPressed: () => Navigator.pop(ctx, true),
-                  child: const Text('Готово'),
-                ),
-              ],
-            ),
+                  Expanded(
+                    child: FilledButton(
+                      onPressed: () => Navigator.pop(ctx, true),
+                      child: const Text('Готово'),
+                    ),
+                  ),
+                ],
+              ),
+            ],
           ),
         ),
       ),
@@ -785,6 +755,7 @@ class _ControlPageState extends State<ControlPage> {
           ..['hiddenModes'] = hidden.toList(),
       );
     });
+    _revealMode();
     if (_modes[_modeIndex] == 'Сенсоры') unawaited(_ensureSensors());
     final store = widget.store;
     if (store == null) return;
@@ -798,26 +769,12 @@ class _ControlPageState extends State<ControlPage> {
   Future<void> _renameDevice() async {
     final store = widget.store;
     if (store == null) return;
-    final controller = TextEditingController(text: _profile.name);
-    final name = await showDialog<String>(
-      context: context,
-      builder: (dialogContext) => AlertDialog(
-        title: const Text('Переименовать'),
-        content: TextField(controller: controller, autofocus: true),
-        actions: <Widget>[
-          TextButton(
-            onPressed: () => Navigator.pop(dialogContext),
-            child: const Text('Отмена'),
-          ),
-          FilledButton(
-            onPressed: () =>
-                Navigator.pop(dialogContext, controller.text.trim()),
-            child: const Text('Сохранить'),
-          ),
-        ],
-      ),
+    final name = await showNameSheet(
+      context,
+      title: 'Переименовать',
+      initialValue: _profile.name,
     );
-    if (name == null || name.isEmpty) return;
+    if (name == null || name.isEmpty || !mounted) return;
     final devices = store.loadDevices();
     final idx = devices.indexWhere((d) => d.id == widget.device.id);
     if (idx < 0) return;
@@ -847,26 +804,8 @@ class _ControlPageState extends State<ControlPage> {
   Future<void> _deleteDevice() async {
     final store = widget.store;
     if (store == null) return;
-    final confirmed = await showDialog<bool>(
-      context: context,
-      builder: (dialogContext) => AlertDialog(
-        title: Text('Удалить «${widget.device.name}»?'),
-        actions: <Widget>[
-          TextButton(
-            onPressed: () => Navigator.pop(dialogContext, false),
-            child: const Text('Отмена'),
-          ),
-          FilledButton(
-            style: FilledButton.styleFrom(
-              backgroundColor: NoctwavePalette.stop,
-            ),
-            onPressed: () => Navigator.pop(dialogContext, true),
-            child: const Text('Удалить'),
-          ),
-        ],
-      ),
-    );
-    if (confirmed != true) return;
+    final confirmed = await confirmDeviceDeletion(context, _profile.name);
+    if (!confirmed || !mounted) return;
     final devices = store
         .loadDevices()
         .where((d) => d.id != widget.device.id)
@@ -948,72 +887,130 @@ class _ControlPageState extends State<ControlPage> {
     }
   }
 
-  static const _modeIcons = {
-    'Пульт': Icons.grid_view_rounded,
-    'Жест': Icons.gesture_rounded,
-    'Ритмы': Icons.graphic_eq_rounded,
-    'Автопилот': Icons.auto_awesome_rounded,
-    'Сенсоры': Icons.vibration_rounded,
-    'Микрофон': Icons.mic_none_rounded,
-    'Медиа': Icons.play_circle_outline_rounded,
-    'ИИ-пилот': Icons.auto_awesome_rounded,
-    'Кегель': Icons.timer_outlined,
-  };
+  final _selectedMode = GlobalKey();
+
+  void _revealMode() {
+    WidgetsBinding.instance.addPostFrameCallback((_) {
+      final chip = _selectedMode.currentContext;
+      if (chip != null) Scrollable.ensureVisible(chip, alignment: .5);
+    });
+  }
 
   Widget _modeChips() {
-    final accent = Theme.of(context).colorScheme.primary;
-    return SizedBox(
-      height: 60,
-      child: ListView.separated(
-        scrollDirection: Axis.horizontal,
-        padding: const EdgeInsets.symmetric(horizontal: 16, vertical: 8),
-        itemCount: _modes.length,
-        separatorBuilder: (context, index) => const SizedBox(width: 8),
-        itemBuilder: (context, i) => ChoiceChip(
-          showCheckmark: false,
-          shape: const StadiumBorder(),
-          selectedColor: accent.withValues(alpha: .18),
-          side: BorderSide(
-            color: _modeIndex == i
-                ? accent.withValues(alpha: .55)
-                : NoctwaveColors.of(context).outline,
-          ),
-          avatar: Icon(
-            _modeIcons[_modes[i]],
-            size: 17,
-            color: _modeIndex == i
-                ? accent
-                : NoctwaveColors.of(context).textSecondary,
-          ),
-          label: Text(_modes[i]),
-          selected: _modeIndex == i,
-          onSelected: (_) {
-            _haptic(HapticFeedbackType.light);
-            if (i == _modeIndex) return;
-            if (_mixer.isRunning) _stopOutput();
-            setState(() => _modeIndex = i);
-            if (_modes[i] == 'Сенсоры') unawaited(_ensureSensors());
-          },
-        ),
+    final scheme = Theme.of(context).colorScheme;
+    final modes = _modes;
+    return SingleChildScrollView(
+      scrollDirection: Axis.horizontal,
+      padding: const EdgeInsets.symmetric(horizontal: 16, vertical: 6),
+      child: Row(
+        children: [
+          for (final (i, mode) in modes.indexed)
+            Padding(
+              padding: const EdgeInsets.only(right: 8),
+              child: ChoiceChip(
+                key: i == _modeIndex ? _selectedMode : ValueKey(mode),
+                showCheckmark: false,
+                shape: const StadiumBorder(),
+                selectedColor: scheme.onPrimaryContainer,
+                side: BorderSide.none,
+                padding: const EdgeInsets.symmetric(horizontal: 8, vertical: 9),
+                avatar: Icon(
+                  modeIcons[mode],
+                  size: 19,
+                  color: i == _modeIndex
+                      ? scheme.surface
+                      : scheme.onSurfaceVariant,
+                ),
+                label: Text(
+                  mode,
+                  style: TextStyle(
+                    color: i == _modeIndex ? scheme.surface : scheme.onSurface,
+                    fontWeight: FontWeight.w600,
+                  ),
+                ),
+                selected: _modeIndex == i,
+                onSelected: (_) {
+                  if (i == _modeIndex) return;
+                  _haptic(HapticFeedbackType.light);
+                  if (_mixer.isRunning) _stopOutput();
+                  setState(() => _modeIndex = i);
+                  _revealMode();
+                  if (mode == 'Сенсоры') unawaited(_ensureSensors());
+                },
+              ),
+            ),
+        ],
       ),
     );
   }
 
   Widget _channelTabs() {
-    return Padding(
-      padding: const EdgeInsets.symmetric(horizontal: 16),
-      child: Wrap(
-        children: <Widget>[
-          for (var i = 0; i < _profile.activeChannels.length; i++) ...<Widget>[
-            ChoiceChip(
-              label: Text(_profile.activeChannels[i].name),
-              selected: _channelIndex == i,
-              onSelected: (_) => setState(() => _channelIndex = i),
+    final scheme = Theme.of(context).colorScheme;
+    final channels = _profile.activeChannels;
+    final tabs = [
+      for (final (i, ch) in channels.indexed)
+        Semantics(
+          selected: i == _channelIndex,
+          button: true,
+          child: InkWell(
+            borderRadius: BorderRadius.circular(14),
+            onTap: () => setState(() => _channelIndex = i),
+            child: AnimatedContainer(
+              duration: const Duration(milliseconds: 150),
+              constraints: const BoxConstraints(minHeight: 46),
+              padding: const EdgeInsets.symmetric(horizontal: 10),
+              decoration: BoxDecoration(
+                color: i == _channelIndex ? scheme.primaryContainer : null,
+                borderRadius: BorderRadius.circular(14),
+              ),
+              child: Row(
+                mainAxisAlignment: MainAxisAlignment.center,
+                children: [
+                  if (_channelCommands.containsKey(ch.id)) ...[
+                    Icon(
+                      Icons.graphic_eq_rounded,
+                      size: 18,
+                      color: scheme.tertiary,
+                      semanticLabel: 'Выбрана команда',
+                    ),
+                    const SizedBox(width: 4),
+                  ],
+                  Flexible(
+                    child: Text(
+                      ch.name,
+                      overflow: TextOverflow.ellipsis,
+                      maxLines: 1,
+                      style: TextStyle(
+                        color: i == _channelIndex
+                            ? scheme.onPrimaryContainer
+                            : scheme.onSurfaceVariant,
+                        fontWeight: FontWeight.w600,
+                      ),
+                    ),
+                  ),
+                ],
+              ),
             ),
-            const SizedBox(width: 8),
-          ],
-        ],
+          ),
+        ),
+    ];
+    return Container(
+      margin: const EdgeInsets.fromLTRB(16, 5, 16, 2),
+      padding: const EdgeInsets.all(4),
+      decoration: BoxDecoration(
+        color: scheme.surface,
+        borderRadius: BorderRadius.circular(18),
       ),
+      child: channels.length == 2
+          ? Row(children: [for (final tab in tabs) Expanded(child: tab)])
+          : SingleChildScrollView(
+              scrollDirection: Axis.horizontal,
+              child: Row(
+                children: [
+                  for (final tab in tabs) SizedBox(width: 130, child: tab),
+                ],
+              ),
+            ),
     );
   }
 
@@ -1031,56 +1028,46 @@ class _ControlPageState extends State<ControlPage> {
     // Активный режим именно этого канала: переключение канала не меняет
     // подсветку других и не сбрасывает их команды.
     final activeHex = _channelCommands[channel.id];
-    return GridView.count(
-      padding: const EdgeInsets.all(16),
-      crossAxisCount: 3,
-      mainAxisSpacing: 12,
-      crossAxisSpacing: 12,
-      childAspectRatio: 1.0,
-      children: <Widget>[
-        for (var i = 0; i < steps.length; i++)
-          PulsingActive(
-            intensity: activeHex == steps[i] ? (i + 1) / steps.length : 0,
-            enabled: _settings.pulseAnimation,
-            child: _ModeTile(
-              label: remote ? channel.presets[i].label : 'Режим ${i + 1}',
-              icon: _modeIcon(i + 1),
-              active: activeHex == steps[i],
-              intensity: (i + 1) / steps.length,
-              onTap: () {
-                _haptic(HapticFeedbackType.light);
-                unawaited(_sendCommand(steps[i]));
-              },
-            ),
-          ),
-      ],
+    final scale = MediaQuery.textScalerOf(context).scale(13);
+    final columns = scale > 18 ? 2 : 3;
+    return LayoutBuilder(
+      builder: (context, box) {
+        final width = (box.maxWidth - 32 - (columns - 1) * 10) / columns;
+        final height = ((box.maxHeight - 52) / 3).clamp(
+          width * .86,
+          width * 1.18,
+        );
+        return GridView.count(
+          padding: const EdgeInsets.all(16),
+          crossAxisCount: columns,
+          mainAxisSpacing: 10,
+          crossAxisSpacing: 10,
+          childAspectRatio: width / height,
+          children: [
+            for (var i = 0; i < steps.length; i++)
+              PulsingActive(
+                intensity: activeHex != steps[i]
+                    ? 0
+                    : remote
+                    ? (i < 3 ? (i + 1) / 3 : .6)
+                    : (i + 1) / steps.length,
+                enabled:
+                    _settings.pulseAnimation &&
+                    !MediaQuery.disableAnimationsOf(context),
+                child: _ModeTile(
+                  label: remote ? channel.presets[i].label : 'Режим ${i + 1}',
+                  index: i,
+                  active: activeHex == steps[i],
+                  onTap: () {
+                    _haptic(HapticFeedbackType.light);
+                    unawaited(_sendCommand(steps[i]));
+                  },
+                ),
+              ),
+          ],
+        );
+      },
     );
-  }
-
-  /// Иконка режима по номеру (как в официальном приложении).
-  IconData _modeIcon(int n) {
-    switch (n) {
-      case 1:
-        return Icons.air;
-      case 2:
-        return Icons.filter_vintage;
-      case 3:
-        return Icons.waves;
-      case 4:
-        return Icons.swap_calls;
-      case 5:
-        return Icons.local_fire_department;
-      case 6:
-        return Icons.cyclone;
-      case 7:
-        return Icons.water_drop;
-      case 8:
-        return Icons.blur_circular;
-      case 9:
-        return Icons.grass;
-      default:
-        return Icons.toys_outlined;
-    }
   }
 
   Widget _placeholderMode(String mode) {
@@ -1105,96 +1092,126 @@ class _ControlPageState extends State<ControlPage> {
 
   /// Закреплённый нижний док (ТЗ 3.2.3): TX · REC · СТОП.
   Widget _dock() {
-    final colors = NoctwaveColors.of(context);
+    final scheme = Theme.of(context).colorScheme;
     final compact =
-        MediaQuery.sizeOf(context).width < 390 ||
-        MediaQuery.textScalerOf(context).scale(14) > 17;
+        MediaQuery.sizeOf(context).width < 360 ||
+        MediaQuery.textScalerOf(context).scale(14) > 18;
+    final status = _txActive ? scheme.tertiary : scheme.onSurfaceVariant;
     return Container(
-      padding: const EdgeInsets.fromLTRB(16, 10, 16, 16),
+      padding: const EdgeInsets.fromLTRB(16, 12, 16, 12),
       decoration: BoxDecoration(
-        color: colors.surface,
-        border: Border(top: BorderSide(color: colors.outline)),
+        color: scheme.surface,
+        borderRadius: const BorderRadius.vertical(top: Radius.circular(26)),
       ),
       child: SafeArea(
         top: false,
         child: Row(
-          children: <Widget>[
-            Column(
-              crossAxisAlignment: CrossAxisAlignment.start,
-              children: <Widget>[
-                Row(
-                  children: <Widget>[
-                    AnimatedContainer(
-                      duration: const Duration(milliseconds: 150),
-                      width: 10,
-                      height: 10,
-                      decoration: BoxDecoration(
-                        shape: BoxShape.circle,
-                        color: _txActive
-                            ? NoctwavePalette.accentHigh
-                            : colors.textSecondary.withValues(alpha: 0.4),
+          children: [
+            Expanded(
+              flex: 5,
+              child: Semantics(
+                label: _txActive ? 'Выбрана команда' : 'Нет активных команд',
+                child: FittedBox(
+                  fit: BoxFit.scaleDown,
+                  alignment: Alignment.centerLeft,
+                  child: Column(
+                    crossAxisAlignment: CrossAxisAlignment.start,
+                    children: [
+                      Row(
+                        children: [
+                          Icon(
+                            Icons.graphic_eq_rounded,
+                            color: status,
+                            size: 16,
+                          ),
+                          const SizedBox(width: 4),
+                          Text(
+                            'TX',
+                            style: TextStyle(
+                              color: status,
+                              fontSize: 12,
+                              fontWeight: FontWeight.w700,
+                            ),
+                          ),
+                        ],
                       ),
-                    ),
-                    const SizedBox(width: 6),
-                    Text(
-                      'TX',
-                      style: TextStyle(
-                        color: _txActive
-                            ? NoctwavePalette.accentHigh
-                            : colors.textSecondary,
-                        fontWeight: FontWeight.w600,
+                      Text(
+                        _sessionTime(),
+                        style: TextStyle(
+                          color: scheme.onSurface,
+                          fontSize: 19,
+                          fontWeight: FontWeight.w600,
+                          fontFeatures: const [FontFeature.tabularFigures()],
+                        ),
                       ),
-                    ),
-                  ],
-                ),
-                const SizedBox(height: 4),
-                Text(
-                  _sessionTime(),
-                  style: TextStyle(
-                    fontSize: 12,
-                    color: colors.textSecondary,
-                    fontFeatures: <FontFeature>[FontFeature.tabularFigures()],
+                    ],
                   ),
                 ),
-              ],
+              ),
             ),
-            const Spacer(),
-            FilledButton.icon(
-              style: FilledButton.styleFrom(
-                foregroundColor: colors.textPrimary,
-                padding: compact
-                    ? const EdgeInsets.symmetric(horizontal: 10)
-                    : null,
-                backgroundColor: _recording
-                    ? NoctwavePalette.stop.withValues(alpha: 0.2)
-                    : colors.surface,
-                side: BorderSide(
-                  color: _recording ? NoctwavePalette.stop : colors.outline,
+            Expanded(
+              flex: 5,
+              child: Tooltip(
+                message: _recording
+                    ? 'Закончить запись ритма'
+                    : 'Записать ритм',
+                child: FilledButton(
+                  style: FilledButton.styleFrom(
+                    foregroundColor: scheme.onSurface,
+                    padding: const EdgeInsets.symmetric(horizontal: 6),
+                    backgroundColor: _recording
+                        ? scheme.error.withValues(alpha: .13)
+                        : scheme.surface,
+                    side: BorderSide(
+                      color: _recording ? scheme.error : scheme.outlineVariant,
+                    ),
+                  ),
+                  onPressed: _toggleRecording,
+                  child: FittedBox(
+                    child: Row(
+                      children: [
+                        Icon(
+                          _recording
+                              ? Icons.stop_circle
+                              : Icons.fiber_manual_record,
+                          color: NoctwavePalette.accentHigh,
+                          size: 16,
+                        ),
+                        const SizedBox(width: 4),
+                        Text(_recording && !compact ? 'STOP REC' : 'REC'),
+                      ],
+                    ),
+                  ),
                 ),
               ),
-              icon: Icon(
-                _recording ? Icons.stop_circle : Icons.fiber_manual_record,
-                color: NoctwavePalette.stop,
-                size: 16,
-              ),
-              label: Text(_recording && !compact ? 'STOP REC' : 'REC'),
-              onPressed: _toggleRecording,
             ),
             const SizedBox(width: 12),
-            FilledButton.icon(
-              style: FilledButton.styleFrom(
-                backgroundColor: NoctwavePalette.stop,
-                padding: EdgeInsets.symmetric(
-                  horizontal: compact ? 10 : 28,
-                  vertical: 16,
+            Expanded(
+              flex: 9,
+              child: FilledButton(
+                style: FilledButton.styleFrom(
+                  backgroundColor: NoctwavePalette.stop,
+                  foregroundColor: Colors.white,
+                  padding: const EdgeInsets.symmetric(horizontal: 10),
+                  minimumSize: const Size(48, 56),
+                ),
+                onPressed: () => unawaited(_emergencyStop()),
+                child: const FittedBox(
+                  child: Row(
+                    children: [
+                      Icon(Icons.stop_rounded, size: 26),
+                      SizedBox(width: 6),
+                      Text(
+                        'СТОП',
+                        style: TextStyle(
+                          fontWeight: FontWeight.w800,
+                          fontSize: 18,
+                        ),
+                      ),
+                    ],
+                  ),
                 ),
               ),
-              icon: const Icon(Icons.stop),
-              label: const Text(
-                'СТОП',
-                style: TextStyle(fontWeight: FontWeight.w700),
-              ),
-              onPressed: () => unawaited(_emergencyStop()),
             ),
           ],
         ),
@@ -1203,95 +1220,107 @@ class _ControlPageState extends State<ControlPage> {
   }
 }
 
-/// Плитка режима пульта: иконка + подпись, динамический акцент.
 class _ModeTile extends StatelessWidget {
   const _ModeTile({
     required this.label,
-    required this.icon,
+    required this.index,
     required this.active,
-    required this.intensity,
     required this.onTap,
   });
 
   final String label;
-  final IconData icon;
+  final int index;
   final bool active;
-  final double intensity;
   final VoidCallback onTap;
 
   @override
   Widget build(BuildContext context) {
-    // Акцент из темы (выбранный пользователем) → коралл по интенсивности.
-    final base = Theme.of(context).colorScheme.primary;
-    final accent = NoctwavePalette.accentForIntensity(intensity, from: base);
-    final colors = NoctwaveColors.of(context);
-    return AnimatedContainer(
-      duration: const Duration(milliseconds: 200),
-      decoration: BoxDecoration(
-        gradient: LinearGradient(
-          begin: Alignment.topLeft,
-          end: Alignment.bottomRight,
-          colors: [
-            Color.alphaBlend(
-              accent.withValues(alpha: active ? .29 : .09),
-              colors.surface,
-            ),
-            colors.surface,
-          ],
-        ),
-        borderRadius: BorderRadius.circular(22),
-        border: Border.all(
-          color: active ? accent : colors.outline,
-          width: active ? 1.5 : 1,
-        ),
-        boxShadow: active
-            ? <BoxShadow>[
-                BoxShadow(
-                  color: accent.withValues(alpha: 0.25),
-                  blurRadius: 16,
-                ),
-              ]
-            : null,
-      ),
-      child: Material(
-        color: Colors.transparent,
-        child: InkWell(
-          onTap: onTap,
-          borderRadius: BorderRadius.circular(22),
-          child: Padding(
-            padding: const EdgeInsets.all(10),
-            child: Column(
-              mainAxisAlignment: MainAxisAlignment.center,
-              children: <Widget>[
-                Flexible(
-                  child: AnimatedContainer(
-                    duration: const Duration(milliseconds: 240),
-                    width: 44,
-                    height: 44,
-                    decoration: BoxDecoration(
-                      shape: BoxShape.circle,
-                      color: active ? accent : accent.withValues(alpha: .13),
+    final scheme = Theme.of(context).colorScheme;
+    final selected = scheme.brightness == Brightness.dark
+        ? Color.lerp(scheme.primary, scheme.onPrimaryContainer, .52)!
+        : scheme.primary;
+    final foreground = selected.computeLuminance() > .179
+        ? Colors.black
+        : Colors.white;
+    final tone = switch (index) {
+      3 || 7 => scheme.tertiary,
+      4 || 8 => Color.lerp(scheme.onPrimaryContainer, scheme.tertiary, .5)!,
+      _ => scheme.onPrimaryContainer,
+    };
+    final radius = BorderRadius.circular(24);
+    return Semantics(
+      selected: active,
+      button: true,
+      child: AnimatedContainer(
+        duration: const Duration(milliseconds: 180),
+        decoration: BoxDecoration(
+          gradient: LinearGradient(
+            begin: Alignment.topLeft,
+            end: Alignment.bottomRight,
+            colors: active
+                ? [selected, selected]
+                : [
+                    Color.alphaBlend(
+                      tone.withValues(alpha: .075),
+                      scheme.surface,
                     ),
+                    scheme.surface,
+                  ],
+          ),
+          borderRadius: radius,
+          border: Border.all(
+            color: active ? scheme.onPrimaryContainer : scheme.outlineVariant,
+          ),
+        ),
+        child: Material(
+          color: Colors.transparent,
+          child: InkWell(
+            onTap: onTap,
+            borderRadius: radius,
+            child: Stack(
+              alignment: Alignment.center,
+              children: [
+                if (active)
+                  Positioned(
+                    top: 8,
+                    right: 9,
                     child: Icon(
-                      icon,
-                      size: 25,
-                      color: active
-                          ? (accent.computeLuminance() > .4
-                                ? Colors.black
-                                : Colors.white)
-                          : Color.lerp(accent, colors.textPrimary, .24),
+                      Icons.check_rounded,
+                      size: 17,
+                      color: foreground,
                     ),
                   ),
-                ),
-                const SizedBox(height: 7),
-                Text(
-                  label,
-                  maxLines: 1,
-                  overflow: TextOverflow.ellipsis,
-                  style: TextStyle(
-                    fontSize: 12,
-                    fontWeight: FontWeight.w600,
-                    color: active ? accent : colors.textPrimary,
+                Padding(
+                  padding: const EdgeInsets.symmetric(
+                    horizontal: 4,
+                    vertical: 8,
+                  ),
+                  child: Column(
+                    mainAxisAlignment: MainAxisAlignment.center,
+                    children: [
+                      Flexible(
+                        child: FittedBox(
+                          child: CustomPaint(
+                            size: const Size(54, 46),
+                            painter: _PatternMark(
+                              index,
+                              active ? foreground : tone,
+                            ),
+                          ),
+                        ),
+                      ),
+                      const SizedBox(height: 8),
+                      Text(
+                        label,
+                        maxLines: 1,
+                        overflow: TextOverflow.ellipsis,
+                        style: TextStyle(
+                          fontWeight: FontWeight.w600,
+                          fontSize: 13,
+                          color: active ? foreground : scheme.onSurface,
+                        ),
+                      ),
+                    ],
                   ),
                 ),
               ],
@@ -1301,6 +1330,68 @@ class _ModeTile extends StatelessWidget {
       ),
     );
   }
+}
+
+/// Условные знаки программ. Форма импульсов зависит от прошивки.
+class _PatternMark extends CustomPainter {
+  const _PatternMark(this.index, this.color);
+  final int index;
+  final Color color;
+
+  @override
+  void paint(Canvas canvas, Size size) {
+    final brush = Paint()
+      ..color = color
+      ..strokeCap = StrokeCap.round
+      ..strokeJoin = StrokeJoin.round
+      ..style = PaintingStyle.stroke
+      ..strokeWidth = 3.4;
+    canvas.translate(size.width / 2, size.height / 2);
+    if (index < 3) {
+      for (var i = 0; i <= index; i++) {
+        final y = (i - index / 2) * 11;
+        canvas.drawPath(
+          Path()
+            ..moveTo(-20, y + 1)
+            ..cubicTo(-6, y - 15, 6, y + 15, 20, y - 1),
+          brush,
+        );
+      }
+      return;
+    }
+    final path = Path();
+    for (var k = 0; k <= 120; k++) {
+      final a = k * math.pi / 60;
+      final r = 15 + 5 * math.cos((index == 3 ? 5 : 8) * a);
+      final point = switch (index) {
+        4 => Offset(21 * math.cos(a), 12 * math.sin(2 * a)),
+        5 => Offset(18 * math.sin(3 * a), 18 * math.sin(2 * a)),
+        6 => Offset(
+          18 * math.sin(a) + 4 * math.sin(5 * a),
+          18 * math.cos(a) + 4 * math.cos(5 * a),
+        ),
+        7 => Offset(
+          20 * math.pow(math.sin(a), 3).toDouble(),
+          2 -
+              15 * math.cos(a) +
+              6 * math.cos(2 * a) +
+              2 * math.cos(3 * a) +
+              math.cos(4 * a),
+        ),
+        _ => Offset(r * math.sin(a), -r * math.cos(a)),
+      };
+      if (k == 0) {
+        path.moveTo(point.dx, point.dy);
+      } else {
+        path.lineTo(point.dx, point.dy);
+      }
+    }
+    canvas.drawPath(path..close(), brush);
+  }
+
+  @override
+  bool shouldRepaint(_PatternMark old) =>
+      index != old.index || color != old.color;
 }
 
 /// Типы тактильного отклика (ТЗ 3.1 Haptics).

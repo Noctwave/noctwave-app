@@ -4,6 +4,7 @@ import 'package:http/http.dart' as http;
 import 'package:material_ui/material_ui.dart';
 
 import '../../core/models/device_profile.dart';
+import '../../core/theme/wave_art.dart';
 import '../../core/network/ai_plan.dart';
 import '../profile/ai_settings.dart';
 import '../../core/storage/local_store.dart';
@@ -276,6 +277,12 @@ class _AiModeState extends State<AiMode> {
             children: [
               Row(
                 children: [
+                  Icon(
+                    Icons.auto_awesome_rounded,
+                    color: theme.colorScheme.tertiary,
+                    size: 20,
+                  ),
+                  const SizedBox(width: 8),
                   Expanded(
                     child: Text(title, style: theme.textTheme.titleMedium),
                   ),
@@ -288,12 +295,19 @@ class _AiModeState extends State<AiMode> {
               const SizedBox(height: 12),
               if (plan.isEmpty && streaming)
                 const LinearProgressIndicator()
-              else if (plan.isEmpty)
+              else if (plan.isEmpty) ...[
+                if (MediaQuery.viewInsetsOf(context).bottom == 0 &&
+                    MediaQuery.sizeOf(context).height > 660)
+                  SizedBox(
+                    height: 80,
+                    width: double.infinity,
+                    child: WaveArt(color: accent),
+                  ),
                 Text(
-                  'Здесь появятся шаги ИИ и время каждой кнопки.',
+                  'Здесь появятся шаги и время каждого режима.',
                   style: theme.textTheme.bodySmall,
-                )
-              else ...[
+                ),
+              ] else ...[
                 _Timeline(
                   steps: List.of(plan),
                   active: playing ? index - 1 : -1,
@@ -399,9 +413,14 @@ class _AiModeState extends State<AiMode> {
               ),
             ),
           ),
-          const SizedBox(height: 6),
+          const SizedBox(height: 8),
           ListTile(
-            contentPadding: const EdgeInsets.symmetric(horizontal: 6),
+            shape: RoundedRectangleBorder(
+              borderRadius: BorderRadius.circular(18),
+            ),
+            tileColor: theme.colorScheme.surface,
+            iconColor: theme.colorScheme.onPrimaryContainer,
+            contentPadding: const EdgeInsets.symmetric(horizontal: 14),
             dense: true,
             leading: const Icon(Icons.tune_rounded),
             title: Text(
@@ -419,6 +438,7 @@ class _AiModeState extends State<AiMode> {
             ),
             onTap: () => setState(() => expanded = !expanded),
           ),
+          const SizedBox(height: 12),
           if (expanded) ...[
             if (widget.channels.length > 1)
               Wrap(
@@ -497,9 +517,7 @@ class _AiModeState extends State<AiMode> {
                     : theme.colorScheme.surface,
                 foregroundColor: plan.isNotEmpty
                     ? ink
-                    : accent.computeLuminance() > .4
-                    ? Colors.black
-                    : Colors.white,
+                    : theme.colorScheme.onPrimary,
               ),
               icon: const Icon(Icons.auto_awesome_rounded, size: 18),
               label: Text(plan.isEmpty ? 'Сгенерировать' : 'Создать заново'),

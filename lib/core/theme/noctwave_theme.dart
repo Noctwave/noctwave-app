@@ -6,18 +6,18 @@ import 'package:material_ui/material_ui.dart';
 /// цвета (СТОП, индиго→коралл) общие для обеих вариаций.
 abstract final class NoctwavePalette {
   // ── OLED Dark (по умолчанию, ТЗ 3.1) ────────────────────────────────
-  static const Color background = Color(0xFF09090B);
-  static const Color surface = Color(0xFF141418);
-  static const Color outline = Color(0xFF222228);
-  static const Color textPrimary = Color(0xFFFAFAFA);
-  static const Color textSecondary = Color(0xFFA1A1AA);
+  static const Color background = Color(0xFF100D18);
+  static const Color surface = Color(0xFF1E192A);
+  static const Color outline = Color(0xFF373044);
+  static const Color textPrimary = Color(0xFFFFF9FF);
+  static const Color textSecondary = Color(0xFFBFB5CF);
 
   // ── Light (под светлую тему системы) ────────────────────────────────
-  static const Color lightBackground = Color(0xFFF7F7F9);
+  static const Color lightBackground = Color(0xFFF7F4FC);
   static const Color lightSurface = Color(0xFFFFFFFF);
-  static const Color lightOutline = Color(0xFFE4E4E9);
-  static const Color lightTextPrimary = Color(0xFF131316);
-  static const Color lightTextSecondary = Color(0xFF6B6B76);
+  static const Color lightOutline = Color(0xFFE6DFEF);
+  static const Color lightTextPrimary = Color(0xFF221930);
+  static const Color lightTextSecondary = Color(0xFF695E76);
 
   // ── Общие сигнальные цвета ──────────────────────────────────────────
   /// Спокойный индиго — низкая мощность.
@@ -27,7 +27,7 @@ abstract final class NoctwavePalette {
   static const Color accentHigh = Color(0xFFF43F5E);
 
   /// Приглушённый красный кнопки СТОП.
-  static const Color stop = Color(0xFFDC2626);
+  static const Color stop = Color(0xFFC52A48);
 
   /// Истинный чёрный OLED-замка (ТЗ 3.2.4) — всегда чёрный.
   static const Color oledBlack = Color(0xFF000000);
@@ -107,19 +107,47 @@ ThemeData buildNoctwaveTheme({
   NoctwaveColors colors = NoctwaveColors.dark,
   Color accent = NoctwavePalette.accentLow,
 }) {
-  final scheme = ColorScheme(
-    brightness: colors.brightness,
-    primary: accent,
-    onPrimary: Colors.white,
-    // secondary = акцент: SegmentedButton/ChoiceChip выделяют выбранный
-    // вариант именно цветом secondary, а не primary.
-    secondary: accent,
-    onSecondary: Colors.white,
-    error: NoctwavePalette.stop,
-    onError: Colors.white,
-    surface: colors.surface,
-    onSurface: colors.textPrimary,
-    outline: colors.outline,
+  final onAccent = accent.computeLuminance() > .179
+      ? Colors.black
+      : Colors.white;
+  final tint = Color.alphaBlend(
+    accent.withValues(alpha: colors.isDark ? .25 : .13),
+    colors.surface,
+  );
+  final ink = Color.lerp(
+    accent,
+    colors.textPrimary,
+    colors.isDark ? .62 : .56,
+  )!;
+  final scheme =
+      ColorScheme.fromSeed(
+        seedColor: accent,
+        brightness: colors.brightness,
+      ).copyWith(
+        primary: accent,
+        onPrimary: onAccent,
+        primaryContainer: tint,
+        onPrimaryContainer: ink,
+        secondary: accent,
+        onSecondary: onAccent,
+        secondaryContainer: tint,
+        onSecondaryContainer: ink,
+        tertiary: colors.isDark
+            ? const Color(0xFFFF94BE)
+            : const Color(0xFFAF3068),
+        surface: colors.surface,
+        surfaceContainerLow: colors.surface,
+        surfaceContainer: colors.surface,
+        onSurface: colors.textPrimary,
+        onSurfaceVariant: colors.textSecondary,
+        outline: colors.textSecondary,
+        outlineVariant: colors.outline,
+        error: colors.isDark ? const Color(0xFFFF98A7) : NoctwavePalette.stop,
+        onError: colors.isDark ? Colors.black : Colors.white,
+      );
+  final field = OutlineInputBorder(
+    borderRadius: BorderRadius.circular(18),
+    borderSide: BorderSide(color: colors.outline),
   );
 
   return ThemeData(
@@ -141,25 +169,69 @@ ThemeData buildNoctwaveTheme({
       foregroundColor: colors.textPrimary,
       elevation: 0,
       centerTitle: false,
+      scrolledUnderElevation: 0,
+      titleSpacing: 20,
+      titleTextStyle: TextStyle(
+        color: colors.textPrimary,
+        fontSize: 21,
+        letterSpacing: -.55,
+        fontWeight: FontWeight.w700,
+      ),
+    ),
+    textButtonTheme: TextButtonThemeData(
+      style: TextButton.styleFrom(foregroundColor: ink),
+    ),
+    inputDecorationTheme: InputDecorationThemeData(
+      filled: true,
+      fillColor: colors.surface,
+      labelStyle: TextStyle(color: colors.textSecondary),
+      floatingLabelStyle: TextStyle(color: ink),
+      border: field,
+      enabledBorder: field,
+      focusedBorder: field.copyWith(
+        borderSide: BorderSide(color: ink, width: 1.5),
+      ),
+    ),
+    bottomSheetTheme: BottomSheetThemeData(
+      backgroundColor: colors.surface,
+      surfaceTintColor: Colors.transparent,
+      shape: const RoundedRectangleBorder(
+        borderRadius: BorderRadius.vertical(top: Radius.circular(28)),
+      ),
     ),
     cardTheme: CardThemeData(
       color: colors.surface,
       elevation: 0,
       shape: RoundedRectangleBorder(
-        borderRadius: BorderRadius.circular(16),
+        borderRadius: BorderRadius.circular(24),
         side: BorderSide(color: colors.outline),
       ),
     ),
     navigationBarTheme: NavigationBarThemeData(
       backgroundColor: colors.surface,
-      indicatorColor: accent.withValues(alpha: 0.25),
-      labelTextStyle: WidgetStateProperty.all(
-        TextStyle(fontSize: 12, color: colors.textSecondary),
+      height: 70,
+      elevation: 0,
+      indicatorColor: tint,
+      labelTextStyle: WidgetStateProperty.resolveWith((states) {
+        final selected = states.contains(WidgetState.selected);
+        return TextStyle(
+          fontSize: 12,
+          fontWeight: selected ? FontWeight.w700 : FontWeight.w500,
+          color: selected ? ink : colors.textSecondary,
+        );
+      }),
+      iconTheme: WidgetStateProperty.resolveWith(
+        (states) => IconThemeData(
+          color: states.contains(WidgetState.selected)
+              ? ink
+              : colors.textSecondary,
+        ),
       ),
     ),
     chipTheme: ChipThemeData(
       backgroundColor: colors.surface,
-      selectedColor: accent.withValues(alpha: 0.3),
+      selectedColor: tint,
+      checkmarkColor: ink,
       side: BorderSide(color: colors.outline),
       labelStyle: TextStyle(color: colors.textPrimary),
       shape: RoundedRectangleBorder(borderRadius: BorderRadius.circular(12)),
@@ -185,8 +257,10 @@ ThemeData buildNoctwaveTheme({
     filledButtonTheme: FilledButtonThemeData(
       style: FilledButton.styleFrom(
         backgroundColor: accent,
-        foregroundColor: Colors.white,
-        shape: RoundedRectangleBorder(borderRadius: BorderRadius.circular(14)),
+        foregroundColor: onAccent,
+        minimumSize: const Size(48, 50),
+        textStyle: const TextStyle(fontSize: 16, fontWeight: FontWeight.w700),
+        shape: RoundedRectangleBorder(borderRadius: BorderRadius.circular(18)),
         padding: const EdgeInsets.symmetric(horizontal: 20, vertical: 14),
       ),
     ),
@@ -194,11 +268,22 @@ ThemeData buildNoctwaveTheme({
       style: OutlinedButton.styleFrom(
         foregroundColor: colors.textPrimary,
         side: BorderSide(color: colors.outline),
-        shape: RoundedRectangleBorder(borderRadius: BorderRadius.circular(14)),
+        shape: RoundedRectangleBorder(borderRadius: BorderRadius.circular(18)),
         padding: const EdgeInsets.symmetric(horizontal: 20, vertical: 14),
       ),
     ),
     textTheme: TextTheme(
+      headlineMedium: TextStyle(
+        color: colors.textPrimary,
+        fontSize: 30,
+        fontWeight: FontWeight.w800,
+        letterSpacing: -1,
+      ),
+      titleLarge: TextStyle(
+        color: colors.textPrimary,
+        fontWeight: FontWeight.w700,
+        letterSpacing: -.45,
+      ),
       headlineSmall: TextStyle(
         color: colors.textPrimary,
         fontWeight: FontWeight.w700,
@@ -211,6 +296,8 @@ ThemeData buildNoctwaveTheme({
       bodySmall: TextStyle(color: colors.textSecondary),
     ),
     snackBarTheme: SnackBarThemeData(
+      behavior: SnackBarBehavior.floating,
+      shape: RoundedRectangleBorder(borderRadius: BorderRadius.circular(18)),
       backgroundColor: colors.isDark ? colors.surface : colors.textPrimary,
       contentTextStyle: TextStyle(
         color: colors.isDark ? colors.textPrimary : colors.surface,

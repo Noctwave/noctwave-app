@@ -45,87 +45,130 @@ class _AiSettingsState extends State<AiSettings> {
   }
 
   @override
-  Widget build(BuildContext context) => Scaffold(
-    appBar: AppBar(title: const Text('Подключение ИИ')),
-    body: ListView(
-      padding: const EdgeInsets.all(20),
-      children: [
-        const Text(
-          'Выбери API с поддержкой Chat Completions и потоковых ответов. Ключ и настройки остаются в памяти до закрытия приложения.',
-        ),
-        const SizedBox(height: 16),
-        Wrap(
-          spacing: 8,
-          children: [
-            for (final p in providers.entries)
-              ActionChip(
-                label: Text(p.key),
-                onPressed: () {
-                  secret.clear();
-                  model.clear();
-                  url.text = p.value;
-                },
-              ),
-          ],
-        ),
-        TextField(
-          controller: url,
-          onChanged: (_) => secret.clear(),
-          keyboardType: TextInputType.url,
-          autocorrect: false,
-          decoration: const InputDecoration(
-            labelText: 'Адрес API или полный путь',
-            hintText: 'https://example.com/v1',
-            helperText: 'При изменении адреса ключ очищается',
+  Widget build(BuildContext context) {
+    final theme = Theme.of(context);
+    final scheme = theme.colorScheme;
+    final endpoint = AiConnection.resolveEndpoint(url.text);
+    final provider = providers.values.contains(endpoint?.toString())
+        ? endpoint.toString()
+        : '';
+    return Scaffold(
+      appBar: AppBar(title: const Text('Подключение ИИ')),
+      body: ListView(
+        keyboardDismissBehavior: ScrollViewKeyboardDismissBehavior.onDrag,
+        padding: const EdgeInsets.all(20),
+        children: [
+          Text('Провайдер', style: theme.textTheme.titleMedium),
+          const SizedBox(height: 6),
+          Text(
+            'Нужен API с поддержкой потоковых ответов Chat Completions.',
+            style: theme.textTheme.bodySmall,
           ),
-        ),
-        ValueListenableBuilder<TextEditingValue>(
-          valueListenable: url,
-          builder: (context, value, _) {
-            final endpoint = AiConnection.resolveEndpoint(value.text);
-            if (value.text.trim().isEmpty) return const SizedBox.shrink();
-            return Padding(
-              padding: const EdgeInsets.only(top: 10, bottom: 8),
+          const SizedBox(height: 12),
+          Wrap(
+            spacing: 8,
+            children: [
+              for (final p in providers.entries)
+                ChoiceChip(
+                  label: Text(p.key),
+                  showCheckmark: false,
+                  selected: provider == p.value,
+                  onSelected: (selected) {
+                    if (!selected) return;
+                    setState(() {
+                      secret.clear();
+                      model.clear();
+                      error = null;
+                      url.text = p.value;
+                    });
+                  },
+                ),
+            ],
+          ),
+          const SizedBox(height: 20),
+          TextField(
+            controller: url,
+            onChanged: (_) => setState(() {
+              secret.clear();
+              error = null;
+            }),
+            keyboardType: TextInputType.url,
+            textInputAction: TextInputAction.next,
+            autocorrect: false,
+            decoration: const InputDecoration(
+              labelText: 'Адрес API',
+              hintText: 'https://example.com/v1',
+              helperText: 'При изменении адреса ключ очищается',
+              helperMaxLines: 3,
+            ),
+          ),
+          if (url.text.trim().isNotEmpty)
+            Padding(
+              padding: const EdgeInsets.fromLTRB(12, 8, 12, 0),
               child: Text(
                 endpoint == null
                     ? 'Проверь адрес HTTPS без логина и параметров'
                     : 'Запросы пойдут на $endpoint',
-                style: Theme.of(context).textTheme.bodySmall?.copyWith(
+                style: theme.textTheme.bodySmall?.copyWith(
                   color: endpoint == null
-                      ? Theme.of(context).colorScheme.error
-                      : null,
+                      ? scheme.error
+                      : scheme.onSurfaceVariant,
                 ),
               ),
-            );
-          },
-        ),
-        TextField(
-          controller: model,
-          autocorrect: false,
-          decoration: const InputDecoration(labelText: 'ID модели'),
-        ),
-        TextField(
-          controller: secret,
-          obscureText: true,
-          enableSuggestions: false,
-          autocorrect: false,
-          decoration: const InputDecoration(labelText: 'API-ключ'),
-        ),
-        if (error != null)
-          Text(
-            error!,
-            style: TextStyle(color: Theme.of(context).colorScheme.error),
+            ),
+          const SizedBox(height: 20),
+          TextField(
+            controller: model,
+            textInputAction: TextInputAction.next,
+            autocorrect: false,
+            decoration: const InputDecoration(labelText: 'ID модели'),
           ),
-        const SizedBox(height: 24),
-        FilledButton(onPressed: save, child: const Text('Применить')),
-        TextButton(
-          onPressed: () {
-            AiConnection.current = null;
-            Navigator.pop(context);
-          },
-          child: const Text('Отключить и забыть ключ'),
-        ),
-      ],
-    ),
-  );
+          const SizedBox(height: 16),
+          TextField(
+            controller: secret,
+            obscureText: true,
+            enableSuggestions: false,
+            autocorrect: false,
+            decoration: const InputDecoration(
+              labelText: 'API-ключ',
+              prefixIcon: Icon(Icons.key_rounded),
+            ),
+          ),
+          const SizedBox(height: 14),
+          Row(
+            crossAxisAlignment: CrossAxisAlignment.start,
+            children: [
+              Icon(
+                Icons.lock_outline_rounded,
+                size: 18,
+                color: scheme.onSurfaceVariant,
+              ),
+              const SizedBox(width: 8),
+              Expanded(
+                child: Text(
+                  'Ключ и настройки подключения хранятся в памяти до закрытия приложения.',
+                  style: theme.textTheme.bodySmall,
+                ),
+              ),
+            ],
+          ),
+          if (error != null)
+            Text(
+              error!,
+              style: TextStyle(color: Theme.of(context).colorScheme.error),
+            ),
+          const SizedBox(height: 24),
+          FilledButton(onPressed: save, child: const Text('Применить')),
+          if (AiConnection.current != null)
+            TextButton(
+              onPressed: () {
+                AiConnection.current = null;
+                Navigator.pop(context);
+              },
+              child: const Text('Отключить и забыть ключ'),
+            ),
+        ],
+      ),
+    );
+  }
 }

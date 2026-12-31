@@ -4,7 +4,6 @@ import 'dart:async';
 import 'package:material_ui/material_ui.dart';
 
 import '../../core/engine/autopilot.dart';
-import '../../core/theme/noctwave_theme.dart';
 import 'waveform.dart';
 
 /// Режим «Автопилот» (ТЗ 4.3): процедурный генератор Wave/Pulse/Ramp/Chaos.
@@ -70,6 +69,7 @@ class _AutopilotModeState extends State<AutopilotMode> {
 
   @override
   Widget build(BuildContext context) {
+    final scheme = Theme.of(context).colorScheme;
     return ListView(
       padding: const EdgeInsets.all(16),
       children: <Widget>[
@@ -79,9 +79,8 @@ class _AutopilotModeState extends State<AutopilotMode> {
           width: double.infinity,
           child: FilledButton.icon(
             style: FilledButton.styleFrom(
-              backgroundColor: _running
-                  ? NoctwavePalette.accentHigh
-                  : Theme.of(context).colorScheme.primary,
+              backgroundColor: _running ? scheme.error : scheme.primary,
+              foregroundColor: _running ? scheme.onError : scheme.onPrimary,
               padding: const EdgeInsets.symmetric(vertical: 16),
             ),
             icon: Icon(_running ? Icons.stop : Icons.play_arrow),
@@ -112,7 +111,7 @@ class _AutopilotModeState extends State<AutopilotMode> {
   }
 
   Widget _preview() {
-    final accent = Theme.of(context).colorScheme.primary;
+    final scheme = Theme.of(context).colorScheme;
 
     // Sample a separate generator so the preview never changes the output.
     final t = _running ? _tMs : 0;
@@ -123,21 +122,24 @@ class _AutopilotModeState extends State<AutopilotMode> {
         borderRadius: BorderRadius.circular(24),
         gradient: LinearGradient(
           colors: [
-            accent.withValues(alpha: .17),
-            NoctwavePalette.accentHigh.withValues(alpha: .07),
+            scheme.primaryContainer,
+            Color.alphaBlend(
+              scheme.tertiary.withValues(alpha: .09),
+              scheme.surface,
+            ),
           ],
         ),
       ),
-      child: Waveform(levels: levels, color: accent),
+      child: Waveform(levels: levels, color: scheme.primary),
     );
   }
 
   Widget _shapeChips() {
     return Wrap(
       spacing: 8,
-      runSpacing: 8,
+      runSpacing: 2,
       children: <Widget>[
-        _shapeChip('wave', 'Плавная волна'),
+        _shapeChip('wave', 'Волна'),
         _shapeChip('pulse', 'Пульсация'),
         _shapeChip('ramp', 'Нарастание'),
         _shapeChip('chaos', 'Хаос'),
@@ -146,6 +148,13 @@ class _AutopilotModeState extends State<AutopilotMode> {
   }
 
   Widget _shapeChip(String id, String label) => ChoiceChip(
+    showCheckmark: false,
+    avatar: Icon(switch (id) {
+      'wave' => Icons.waves_rounded,
+      'pulse' => Icons.monitor_heart_outlined,
+      'ramp' => Icons.trending_up_rounded,
+      _ => Icons.shuffle_rounded,
+    }, size: 18),
     label: Text(label),
     selected: _shape == id,
     onSelected: (_) => setState(() {
@@ -157,10 +166,7 @@ class _AutopilotModeState extends State<AutopilotMode> {
     return Column(
       crossAxisAlignment: CrossAxisAlignment.start,
       children: <Widget>[
-        Text(
-          'Диапазон мощности: ${(_min * 100).round()}% – ${(_max * 100).round()}%',
-          style: TextStyle(color: NoctwaveColors.of(context).textSecondary),
-        ),
+        Text('Мощность · ${(_min * 100).round()}% – ${(_max * 100).round()}%'),
         RangeSlider(
           values: RangeValues(_min, _max),
           min: 0,
@@ -178,10 +184,7 @@ class _AutopilotModeState extends State<AutopilotMode> {
     return Column(
       crossAxisAlignment: CrossAxisAlignment.start,
       children: <Widget>[
-        Text(
-          'Темп: ${_tempo.toStringAsFixed(2)} цикл/с',
-          style: TextStyle(color: NoctwaveColors.of(context).textSecondary),
-        ),
+        Text('Темп · ${_tempo.toStringAsFixed(2)} Гц'),
         Slider(
           value: _tempo,
           min: 0.1,

@@ -4,6 +4,8 @@ import 'package:material_ui/material_ui.dart';
 
 import '../../core/storage/local_store.dart';
 import '../../core/storage/settings_controller.dart';
+import '../../core/theme/noctwave_sheet.dart';
+import '../../core/theme/wave_art.dart';
 
 import 'settings_page.dart';
 
@@ -51,133 +53,160 @@ class _ProfilePageState extends State<ProfilePage> {
   }
 
   void _about() {
-    showModalBottomSheet<void>(
-      context: context,
-      showDragHandle: true,
-      builder: (ctx) => SafeArea(
-        child: SingleChildScrollView(
-          padding: const EdgeInsets.fromLTRB(24, 0, 24, 28),
-          child: Column(
-            children: [
-              Icon(
-                Icons.graphic_eq_rounded,
-                size: 54,
-                color: Theme.of(ctx).colorScheme.primary,
-              ),
-              GestureDetector(
-                onTap: _onVersionTap,
-                child: Padding(
-                  padding: const EdgeInsets.all(14),
-                  child: Text(
-                    'Noctwave 1.0.0',
-                    style: Theme.of(ctx).textTheme.titleLarge,
-                  ),
-                ),
-              ),
-              const Text(
-                'Управление по Bluetooth без аккаунта. Профили и ритмы хранятся на телефоне. Интернет нужен для поиска модели и загрузки фото.',
-                textAlign: TextAlign.center,
-              ),
-              const SizedBox(height: 12),
-              TextButton(
-                onPressed: () =>
-                    showLicensePage(context: ctx, applicationName: 'Noctwave'),
-                child: const Text('Лицензии'),
-              ),
-            ],
+    final theme = Theme.of(context);
+    showNoctwaveSheet<void>(
+      context,
+      title: 'О программе',
+      builder: (ctx) => Column(
+        mainAxisSize: MainAxisSize.min,
+        crossAxisAlignment: CrossAxisAlignment.stretch,
+        children: [
+          SizedBox(
+            height: 88,
+            child: WaveArt(color: theme.colorScheme.primary, heart: true),
           ),
-        ),
+          TextButton(
+            onPressed: _onVersionTap,
+            child: Text('Noctwave 1.0.0', style: theme.textTheme.titleLarge),
+          ),
+          const Text(
+            'Профили и ритмы хранятся на телефоне. Пульт работает без интернета. Сеть нужна для поиска модели, загрузки фото и запросов ИИ-пилота.',
+            textAlign: TextAlign.center,
+          ),
+          const SizedBox(height: 20),
+          OutlinedButton.icon(
+            onPressed: () =>
+                showLicensePage(context: ctx, applicationName: 'Noctwave'),
+            icon: const Icon(Icons.article_outlined),
+            label: const Text('Лицензии'),
+          ),
+        ],
       ),
     );
   }
 
   @override
   Widget build(BuildContext context) {
-    final scheme = Theme.of(context).colorScheme;
+    final theme = Theme.of(context);
+    final scheme = theme.colorScheme;
     return ListenableBuilder(
       listenable: widget.controller,
       builder: (context, _) => Scaffold(
-        appBar: AppBar(title: const Text('Профиль')),
+        appBar: AppBar(
+          toolbarHeight: 76,
+          titleSpacing: 20,
+          title: Text('Профиль', style: theme.textTheme.headlineMedium),
+        ),
         body: ListView(
-          padding: const EdgeInsets.all(16),
+          padding: const EdgeInsets.fromLTRB(20, 4, 20, 28),
           children: <Widget>[
-            const SizedBox(height: 8),
             Container(
-              padding: const EdgeInsets.all(20),
+              clipBehavior: Clip.antiAlias,
               decoration: BoxDecoration(
-                borderRadius: BorderRadius.circular(26),
+                borderRadius: BorderRadius.circular(28),
                 gradient: LinearGradient(
-                  begin: Alignment.topLeft,
-                  end: Alignment.bottomRight,
+                  begin: Alignment.bottomLeft,
+                  end: Alignment.topRight,
                   colors: [
-                    scheme.primary.withValues(alpha: .23),
-                    scheme.tertiary.withValues(alpha: .08),
+                    scheme.surface,
+                    scheme.primaryContainer,
+                    Color.alphaBlend(
+                      scheme.tertiary.withValues(alpha: .22),
+                      scheme.surface,
+                    ),
                   ],
                 ),
               ),
-              child: Column(
-                crossAxisAlignment: CrossAxisAlignment.start,
+              child: Stack(
                 children: [
-                  Row(
-                    children: [
-                      CircleAvatar(
-                        radius: 27,
-                        backgroundColor: scheme.primary,
-                        foregroundColor: scheme.onPrimary,
-                        child: Text(
-                          _settings.profileName.characters.firstOrNull
-                                  ?.toUpperCase() ??
-                              '♪',
-                          style: Theme.of(context).textTheme.headlineSmall
-                              ?.copyWith(color: scheme.onPrimary),
-                        ),
+                  Positioned.fill(
+                    left: 48,
+                    top: -4,
+                    child: Align(
+                      alignment: Alignment.topRight,
+                      child: SizedBox(
+                        height: 124,
+                        width: double.infinity,
+                        child: WaveArt(color: scheme.primary),
                       ),
-                      const SizedBox(width: 14),
-                      Expanded(
-                        child: Column(
+                    ),
+                  ),
+                  Padding(
+                    padding: const EdgeInsets.all(20),
+                    child: Column(
+                      crossAxisAlignment: CrossAxisAlignment.start,
+                      children: [
+                        Row(
                           crossAxisAlignment: CrossAxisAlignment.start,
                           children: [
-                            Text(
-                              _settings.profileName,
-                              maxLines: 2,
-                              overflow: TextOverflow.ellipsis,
-                              style: Theme.of(context).textTheme.titleLarge,
-                            ),
-                            Text(
-                              '${_settings.profileGender} · ${_settings.profileAge} ${_years(_settings.profileAge)}',
+                            _Monogram(_settings.profileName),
+                            const Spacer(),
+                            IconButton.filled(
+                              style: IconButton.styleFrom(
+                                backgroundColor: scheme.surface,
+                                foregroundColor: scheme.onSurface,
+                              ),
+                              tooltip: 'Редактировать профиль',
+                              onPressed: _editProfile,
+                              icon: const Icon(Icons.edit_outlined, size: 20),
                             ),
                           ],
                         ),
-                      ),
-                      IconButton(
-                        tooltip: 'Редактировать профиль',
-                        onPressed: _editProfile,
-                        icon: const Icon(Icons.edit_outlined),
-                      ),
-                    ],
-                  ),
-                  const SizedBox(height: 22),
-                  Wrap(
-                    spacing: 18,
-                    runSpacing: 8,
-                    children: [
-                      Text(
-                        'Устройства · ${widget.controller.store.loadDevices().length}',
-                      ),
-                      Text(
-                        'Ритмы · ${widget.controller.store.loadPatterns().length}',
-                      ),
-                    ],
+                        const SizedBox(height: 18),
+                        Text(
+                          _settings.profileName,
+                          maxLines: 2,
+                          overflow: TextOverflow.ellipsis,
+                          style: theme.textTheme.headlineSmall,
+                        ),
+                        const SizedBox(height: 4),
+                        Text(
+                          '${_settings.profileGender} · ${_settings.profileAge} ${_years(_settings.profileAge)}',
+                          style: theme.textTheme.bodyMedium?.copyWith(
+                            color: scheme.onSurfaceVariant,
+                          ),
+                        ),
+                        const SizedBox(height: 18),
+                        Divider(
+                          height: 1,
+                          color: scheme.onSurface.withValues(alpha: .12),
+                        ),
+                        const SizedBox(height: 16),
+                        Wrap(
+                          spacing: 24,
+                          runSpacing: 12,
+                          children: [
+                            _stat(
+                              Icons.devices_rounded,
+                              'Устройства',
+                              widget.controller.store.loadDevices().length,
+                            ),
+                            _stat(
+                              Icons.graphic_eq_rounded,
+                              'Ритмы',
+                              widget.controller.store.loadPatterns().length,
+                            ),
+                          ],
+                        ),
+                      ],
+                    ),
                   ),
                 ],
               ),
             ),
-            const SizedBox(height: 18),
+            const SizedBox(height: 20),
             Card(
+              margin: EdgeInsets.zero,
+              clipBehavior: Clip.antiAlias,
               child: Column(
                 children: [
                   ListTile(
-                    leading: const Icon(Icons.tune_rounded),
+                    minTileHeight: 72,
+                    leading: CircleAvatar(
+                      backgroundColor: scheme.primaryContainer,
+                      foregroundColor: scheme.onPrimaryContainer,
+                      child: const Icon(Icons.tune_rounded, size: 21),
+                    ),
                     title: const Text('Настройки'),
                     trailing: const Icon(Icons.chevron_right_rounded),
                     onTap: () => Navigator.of(context).push(
@@ -187,9 +216,14 @@ class _ProfilePageState extends State<ProfilePage> {
                       ),
                     ),
                   ),
-                  const Divider(height: 1, indent: 54),
+                  const Divider(height: 1, indent: 72, endIndent: 16),
                   ListTile(
-                    leading: const Icon(Icons.info_outline_rounded),
+                    minTileHeight: 72,
+                    leading: CircleAvatar(
+                      backgroundColor: scheme.tertiary.withValues(alpha: .12),
+                      foregroundColor: scheme.tertiary,
+                      child: const Icon(Icons.info_outline_rounded, size: 21),
+                    ),
                     title: const Text('О программе'),
                     trailing: const Icon(Icons.chevron_right_rounded),
                     onTap: _about,
@@ -198,6 +232,54 @@ class _ProfilePageState extends State<ProfilePage> {
               ),
             ),
           ],
+        ),
+      ),
+    );
+  }
+
+  Widget _stat(IconData icon, String label, int count) {
+    final theme = Theme.of(context);
+    return Row(
+      mainAxisSize: MainAxisSize.min,
+      children: [
+        Icon(icon, size: 18, color: theme.colorScheme.onSurfaceVariant),
+        const SizedBox(width: 6),
+        Flexible(child: Text(label, style: theme.textTheme.bodyMedium)),
+        const SizedBox(width: 8),
+        Text('$count', style: theme.textTheme.titleMedium),
+      ],
+    );
+  }
+}
+
+class _Monogram extends StatelessWidget {
+  const _Monogram(this.name);
+  final String name;
+
+  @override
+  Widget build(BuildContext context) {
+    final theme = Theme.of(context);
+    final scheme = theme.colorScheme;
+    return ExcludeSemantics(
+      child: Container(
+        padding: const EdgeInsets.all(4),
+        decoration: BoxDecoration(
+          color: scheme.surface,
+          shape: BoxShape.circle,
+          border: Border.all(color: scheme.primary.withValues(alpha: .5)),
+        ),
+        child: CircleAvatar(
+          radius: 32,
+          backgroundColor: scheme.primary,
+          child: FittedBox(
+            fit: BoxFit.scaleDown,
+            child: Text(
+              name.trim().characters.firstOrNull?.toUpperCase() ?? '♪',
+              style: theme.textTheme.headlineMedium?.copyWith(
+                color: scheme.onPrimary,
+              ),
+            ),
+          ),
         ),
       ),
     );
@@ -227,23 +309,21 @@ class _ProfileEditorState extends State<_ProfileEditor> {
   late int age = widget.initial.profileAge;
   @override
   Widget build(BuildContext context) => Scaffold(
-    appBar: AppBar(title: const Text('Редактировать профиль')),
+    appBar: AppBar(title: const Text('Мой профиль')),
     body: SafeArea(
       child: Form(
         key: form,
         child: ListView(
           padding: const EdgeInsets.all(20),
           children: [
-            Center(
-              child: CircleAvatar(
-                radius: 38,
-                child: Text(
-                  name.trim().characters.firstOrNull?.toUpperCase() ?? '♪',
-                  style: Theme.of(context).textTheme.headlineMedium,
-                ),
-              ),
+            Center(child: _Monogram(name)),
+            const SizedBox(height: 12),
+            Text(
+              'Профиль хранится на этом устройстве',
+              textAlign: TextAlign.center,
+              style: Theme.of(context).textTheme.bodySmall,
             ),
-            const SizedBox(height: 28),
+            const SizedBox(height: 24),
             TextFormField(
               initialValue: name,
               maxLength: 40,
@@ -257,9 +337,12 @@ class _ProfileEditorState extends State<_ProfileEditor> {
                   v == null || v.trim().isEmpty ? 'Введите имя' : null,
             ),
             const SizedBox(height: 12),
-            const Text('Пол'),
+            Text('Пол', style: Theme.of(context).textTheme.titleMedium),
             const SizedBox(height: 8),
             SegmentedButton<String>(
+              direction: MediaQuery.textScalerOf(context).scale(14) > 20
+                  ? Axis.vertical
+                  : Axis.horizontal,
               showSelectedIcon: false,
               segments: const [
                 ButtonSegment(value: 'Мужской', label: Text('Мужской')),

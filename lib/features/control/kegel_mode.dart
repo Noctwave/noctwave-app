@@ -3,7 +3,6 @@ import 'dart:async';
 import 'package:material_ui/material_ui.dart';
 
 import '../../core/engine/kegel_timer.dart';
-import '../../core/theme/noctwave_theme.dart';
 
 /// Опциональный модуль «Таймер Кегеля» (ТЗ 4.5): Сжатие → Удержание →
 /// Отдых × N. В фазах сжатия/удержания подаются мягкие команды
@@ -37,9 +36,7 @@ class _KegelModeState extends State<KegelMode> {
       });
       // Мягкие команды: сжатие и удержание — 40%, отдых/конец — СТОП.
       widget.onIntensity(
-        e.phase == KegelPhase.squeeze || e.phase == KegelPhase.hold
-            ? 0.4
-            : 0.0,
+        e.phase == KegelPhase.squeeze || e.phase == KegelPhase.hold ? 0.4 : 0.0,
       );
     });
   }
@@ -56,96 +53,102 @@ class _KegelModeState extends State<KegelMode> {
   @override
   Widget build(BuildContext context) {
     final running = _timer.isRunning;
+    final theme = Theme.of(context);
+    final scheme = theme.colorScheme;
+    final cycleMs = _settings.squeezeMs + _settings.holdMs + _settings.restMs;
+    final duration = Duration(milliseconds: cycleMs * _settings.repeats);
+    final phaseColor = switch (_phase) {
+      KegelPhase.squeeze => scheme.onPrimaryContainer,
+      KegelPhase.hold => scheme.tertiary,
+      KegelPhase.rest || KegelPhase.done => scheme.onSurfaceVariant,
+    };
     return ListView(
       padding: const EdgeInsets.all(16),
       children: <Widget>[
         Card(
+          margin: EdgeInsets.zero,
           child: Padding(
-            padding: const EdgeInsets.all(20),
+            padding: const EdgeInsets.all(18),
             child: Column(
-              children: <Widget>[
+              children: [
                 Text(
-                  _phaseLabel(_phase),
-                  style: Theme.of(context).textTheme.headlineSmall?.copyWith(
-                        color: _phaseColor(_phase),
-                      ),
-                ),
-                const SizedBox(height: 8),
-                Text(
-                  _remainingMs > 0
-                      ? '${(_remainingMs / 1000).toStringAsFixed(1)} с'
-                      : '—',
-                  style: const TextStyle(
-                    fontSize: 40,
-                    fontWeight: FontWeight.w200,
-                    fontFeatures: <FontFeature>[FontFeature.tabularFigures()],
+                  running ? _phaseLabel(_phase) : 'План тренировки',
+                  style: theme.textTheme.titleMedium?.copyWith(
+                    color: phaseColor,
                   ),
                 ),
                 const SizedBox(height: 4),
                 Text(
-                  'Повторов: ${_timer.completedCycles} / ${_settings.repeats}',
-                  style: const TextStyle(color: NoctwavePalette.textSecondary),
+                  running
+                      ? '${(_remainingMs / 1000).toStringAsFixed(1)} с'
+                      : '${duration.inMinutes}:${duration.inSeconds.remainder(60).toString().padLeft(2, '0')}',
+                  style: const TextStyle(
+                    fontSize: 40,
+                    fontWeight: FontWeight.w600,
+                    letterSpacing: -1,
+                    fontFeatures: [FontFeature.tabularFigures()],
+                  ),
+                ),
+                const SizedBox(height: 6),
+                Text(
+                  running
+                      ? 'Завершено ${_timer.completedCycles} из ${_settings.repeats}'
+                      : _timer.completedCycles > 0
+                      ? 'Выполнено повторов · ${_timer.completedCycles}'
+                      : 'Повторов · ${_settings.repeats}',
+                  style: TextStyle(color: scheme.onSurfaceVariant),
                 ),
               ],
             ),
           ),
         ),
-        const SizedBox(height: 16),
+        const SizedBox(height: 12),
+        FilledButton.icon(
+          style: FilledButton.styleFrom(
+            backgroundColor: running ? scheme.error : scheme.primary,
+            foregroundColor: running ? scheme.onError : scheme.onPrimary,
+            padding: const EdgeInsets.symmetric(vertical: 16),
+          ),
+          icon: Icon(running ? Icons.stop_rounded : Icons.play_arrow_rounded),
+          label: Text(running ? 'Остановить' : 'Начать тренировку'),
+          onPressed: () {
+            if (running) {
+              _timer.stop();
+              widget.onIntensity(0);
+              setState(() => _phase = KegelPhase.done);
+            } else {
+              _start();
+            }
+          },
+        ),
+        const SizedBox(height: 20),
         _settingRow(
-          'Сжатие: ${(_settings.squeezeMs / 1000).toStringAsFixed(0)} с',
+          'Сжатие · ${(_settings.squeezeMs / 1000).toStringAsFixed(0)} с',
           _settings.squeezeMs / 1000,
           1,
           15,
-          (v) => _settings =
-              _settings.copyWith(squeezeMs: (v * 1000).round()),
+          (v) => _settings = _settings.copyWith(squeezeMs: (v * 1000).round()),
         ),
         _settingRow(
-          'Удержание: ${(_settings.holdMs / 1000).toStringAsFixed(0)} с',
+          'Удержание · ${(_settings.holdMs / 1000).toStringAsFixed(0)} с',
           _settings.holdMs / 1000,
           1,
           15,
           (v) => _settings = _settings.copyWith(holdMs: (v * 1000).round()),
         ),
         _settingRow(
-          'Отдых: ${(_settings.restMs / 1000).toStringAsFixed(0)} с',
+          'Отдых · ${(_settings.restMs / 1000).toStringAsFixed(0)} с',
           _settings.restMs / 1000,
           1,
           30,
           (v) => _settings = _settings.copyWith(restMs: (v * 1000).round()),
         ),
         _settingRow(
-          'Повторы: ${_settings.repeats}',
+          'Повторы · ${_settings.repeats}',
           _settings.repeats.toDouble(),
           1,
           50,
-          (v) => _settings =
-              _settings.copyWith(repeats: v.round()),
-        ),
-        const SizedBox(height: 16),
-        Row(
-          children: <Widget>[
-            Expanded(
-              child: FilledButton.icon(
-                style: FilledButton.styleFrom(
-                  backgroundColor: running
-                      ? NoctwavePalette.accentHigh
-                      : Theme.of(context).colorScheme.primary,
-                  padding: const EdgeInsets.symmetric(vertical: 16),
-                ),
-                icon: Icon(running ? Icons.stop : Icons.play_arrow),
-                label: Text(running ? 'Остановить' : 'Начать тренировку'),
-                onPressed: () {
-                  if (running) {
-                    _timer.stop();
-                    widget.onIntensity(0);
-                    setState(() => _phase = KegelPhase.done);
-                  } else {
-                    _start();
-                  }
-                },
-              ),
-            ),
-          ],
+          (v) => _settings = _settings.copyWith(repeats: v.round()),
         ),
       ],
     );
@@ -157,28 +160,25 @@ class _KegelModeState extends State<KegelMode> {
     double min,
     double max,
     ValueChanged<double> onChanged,
-  ) =>
-      Column(
-        crossAxisAlignment: CrossAxisAlignment.start,
-        children: <Widget>[
-          Text(label, style: const TextStyle(color: NoctwavePalette.textSecondary)),
-          Slider(value: value.clamp(min, max), min: min, max: max, onChanged: onChanged),
-        ],
-      );
+  ) => Column(
+    crossAxisAlignment: CrossAxisAlignment.start,
+    children: <Widget>[
+      Text(label),
+      Slider(
+        value: value.clamp(min, max),
+        min: min,
+        max: max,
+        onChanged: (v) => setState(() => onChanged(v)),
+      ),
+    ],
+  );
 
   String _phaseLabel(KegelPhase phase) => switch (phase) {
-        KegelPhase.squeeze => 'Сжатие',
-        KegelPhase.hold => 'Удержание',
-        KegelPhase.rest => 'Отдых',
-        KegelPhase.done => 'Готово',
-      };
-
-  Color _phaseColor(KegelPhase phase) => switch (phase) {
-        KegelPhase.squeeze => NoctwavePalette.accentLow,
-        KegelPhase.hold => NoctwavePalette.accentHigh,
-        KegelPhase.rest => NoctwavePalette.textSecondary,
-        KegelPhase.done => NoctwavePalette.textSecondary,
-      };
+    KegelPhase.squeeze => 'Сжатие',
+    KegelPhase.hold => 'Удержание',
+    KegelPhase.rest => 'Отдых',
+    KegelPhase.done => 'Готово',
+  };
 }
 
 extension on KegelSettings {
@@ -187,11 +187,10 @@ extension on KegelSettings {
     int? holdMs,
     int? restMs,
     int? repeats,
-  }) =>
-      KegelSettings(
-        squeezeMs: squeezeMs ?? this.squeezeMs,
-        holdMs: holdMs ?? this.holdMs,
-        restMs: restMs ?? this.restMs,
-        repeats: repeats ?? this.repeats,
-      );
+  }) => KegelSettings(
+    squeezeMs: squeezeMs ?? this.squeezeMs,
+    holdMs: holdMs ?? this.holdMs,
+    restMs: restMs ?? this.restMs,
+    repeats: repeats ?? this.repeats,
+  );
 }

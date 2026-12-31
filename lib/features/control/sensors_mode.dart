@@ -3,7 +3,7 @@ import 'dart:math' as math;
 
 import 'package:material_ui/material_ui.dart';
 
-import '../../core/theme/noctwave_theme.dart';
+import 'waveform.dart';
 
 /// Режим «Сенсоры» — Shake (ТЗ 4.4): чтение акселерометра, расчёт модуля
 /// ускорения за вычетом гравитации, экспоненциальное сглаживание (EMA),
@@ -116,17 +116,13 @@ class _SensorsModeState extends State<SensorsMode> {
     return ListView(
       padding: const EdgeInsets.all(16),
       children: <Widget>[
-        Row(
-          children: <Widget>[
-            Icon(Icons.vibration, color: Theme.of(context).colorScheme.primary),
-            const SizedBox(width: 8),
-            const Expanded(
-              child: Text(
-                'Управление движением',
-                style: TextStyle(fontWeight: FontWeight.w600),
-              ),
-            ),
-            Switch(
+        SignalPanel(
+          title: 'Управление движением',
+          icon: Icons.vibration_rounded,
+          level: _currentLevel,
+          trailing: Semantics(
+            label: 'Управление движением',
+            child: Switch(
               value: _active,
               onChanged: (v) {
                 setState(() => _active = v);
@@ -141,49 +137,24 @@ class _SensorsModeState extends State<SensorsMode> {
                 }
               },
             ),
-          ],
-        ),
-        const SizedBox(height: 8),
-        // Живой уровень.
-        ClipRRect(
-          borderRadius: BorderRadius.circular(8),
-          child: LinearProgressIndicator(
-            value: _currentLevel,
-            minHeight: 12,
-            backgroundColor: NoctwaveColors.of(context).outline,
-            valueColor: AlwaysStoppedAnimation<Color>(
-              NoctwavePalette.accentForIntensity(
-                _currentLevel,
-                from: Theme.of(context).colorScheme.primary,
-              ),
-            ),
           ),
         ),
-        const SizedBox(height: 16),
-        Text(
-          'Плавность: ${_filter.alpha.toStringAsFixed(2)}',
-          style: TextStyle(color: NoctwaveColors.of(context).textSecondary),
-        ),
+        const SizedBox(height: 20),
+        Text('Плавность · ${_filter.alpha.toStringAsFixed(2)}'),
         Slider(
           value: _filter.alpha,
           min: 0.05,
           max: 1.0,
           onChanged: (v) => setState(() => _filter.alpha = v),
         ),
-        Text(
-          'Чувствительность: ${_filter.gain.toStringAsFixed(2)}',
-          style: TextStyle(color: NoctwaveColors.of(context).textSecondary),
-        ),
+        Text('Чувствительность · ${_filter.gain.toStringAsFixed(2)}'),
         Slider(
           value: _filter.gain,
           min: 0.25,
           max: 3.0,
           onChanged: (v) => setState(() => _filter.gain = v),
         ),
-        Text(
-          'Порог срабатывания: ${_filter.threshold.toStringAsFixed(2)}',
-          style: TextStyle(color: NoctwaveColors.of(context).textSecondary),
-        ),
+        Text('Порог срабатывания · ${_filter.threshold.toStringAsFixed(2)}'),
         Slider(
           value: _filter.threshold,
           min: 0.0,

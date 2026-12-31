@@ -1,10 +1,76 @@
 import 'dart:convert';
 
 import 'package:flutter_test/flutter_test.dart';
+import 'package:http/http.dart' as http;
+import 'package:http/testing.dart';
 import 'package:noctwave_app/core/data/known_devices.dart';
+import 'package:noctwave_app/core/models/device_profile.dart';
 import 'package:noctwave_app/core/network/zlmicro_api.dart';
 
 void main() {
+  group('Автоимпорт по коду', () {
+    Future<DeviceProfile> fetch(String body, {int status = 200}) {
+      final api = ZlmicroApi(
+        client: MockClient((_) async => http.Response(body, status)),
+      );
+      addTearDown(api.dispose);
+      return api.fetchDevice('4923');
+    }
+
+    test(
+      'принимает вложенный и плоский профиль, сырые и эфирные байты',
+      () async {
+        for (final body in [
+          '{"data":{"BarCode":4923,"BroadcastPrefix":"77 62 4d 53 45"},"response":{"result":true}}',
+          '{"BarCode":"4923","BroadcastPrefix":"6D:B6:43:CE:97:FE:42:7C"}',
+          '{"data":{"BroadcastPrefix":"77624D5345"}}',
+        ]) {
+          final device = await fetch(body);
+          expect(device.broadcastPrefixHex, '6DB643CE97FE427C');
+          expect(device.barcode, '4923');
+        }
+      },
+    );
+
+    test('не подставляет стандартный профиль при ошибке каталога', () async {
+      for (final body in [
+        '<html>',
+        '[]',
+        '{}',
+        '{"response":{"result":true},"data":[]}',
+        '{"response":"ok","BroadcastPrefix":"77624D5345"}',
+        '{"data":{"DeviceTitle":"AAGS079"}}',
+        '{"BroadcastPrefix":"junk77624D5345"}',
+        '{"BroadcastPrefix":"77624D53450"}',
+        '{"BroadcastPrefix":7762405345}',
+        '{"data":{"BarCode":"4924","BroadcastPrefix":"77624D5345"}}',
+      ]) {
+        await expectLater(
+          fetch(body),
+          throwsA(isA<ImportException>()),
+          reason: body,
+        );
+      }
+    });
+
+    test('различает отрицательный ответ и временный сбой', () async {
+      for (final (body, status, retryable) in [
+        ('{"response":{"result":false}}', 200, false),
+        ('', 503, true),
+        ('{}', 200, true),
+      ]) {
+        await expectLater(
+          fetch(body, status: status),
+          throwsA(
+            isA<ImportException>()
+                .having((e) => e.hint, 'подсказка', isNotEmpty)
+                .having((e) => e.retryable, 'повтор', retryable),
+          ),
+        );
+      }
+    });
+  });
+
   test('ClassicId разделяет программы пульта и мощность', () {
     final raw = KnownDevices.rawWbMse;
     final single = KnownDevices.importedChannels(raw, [

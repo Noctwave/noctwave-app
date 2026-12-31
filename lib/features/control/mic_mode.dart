@@ -5,7 +5,7 @@ import 'package:material_ui/material_ui.dart';
 import 'package:record/record.dart';
 
 import '../../core/engine/mic_analyser.dart';
-import '../../core/theme/noctwave_theme.dart';
+import 'waveform.dart';
 
 /// Режим «Микрофон» (ТЗ 4.4): захват PCM локально (без записи на диск
 /// и без сети), скользящий RMS в дБ, Noise Gate и AGC.
@@ -88,76 +88,46 @@ class _MicModeState extends State<MicMode> {
 
   @override
   Widget build(BuildContext context) {
+    final scheme = Theme.of(context).colorScheme;
     return ListView(
       padding: const EdgeInsets.all(16),
       children: <Widget>[
-        if (_permissionDenied)
-          const Card(
-            child: Padding(
-              padding: EdgeInsets.all(12),
-              child: Text(
-                'Доступ к микрофону запрещён. Разрешите его в настройках '
-                'системы — остальные режимы работают без него.',
-                style: TextStyle(color: NoctwavePalette.stop),
-              ),
-            ),
-          ),
-        Row(
-          children: <Widget>[
-            Icon(Icons.mic, color: Theme.of(context).colorScheme.primary),
-            const SizedBox(width: 8),
-            const Expanded(
-              child: Text(
-                'Микрофон (Ambient Sound)',
-                style: TextStyle(fontWeight: FontWeight.w600),
-              ),
-            ),
-            Switch(
+        SignalPanel(
+          title: 'Микрофон',
+          icon: _active ? Icons.mic_rounded : Icons.mic_none_rounded,
+          level: _active ? _level : 0,
+          trailing: Semantics(
+            label: 'Управление звуком',
+            child: Switch(
               value: _active,
               onChanged: (v) => unawaited(v ? _start() : _stop()),
             ),
-          ],
-        ),
-        const SizedBox(height: 8),
-        ClipRRect(
-          borderRadius: BorderRadius.circular(8),
-          child: LinearProgressIndicator(
-            value: _level,
-            minHeight: 12,
-            backgroundColor: NoctwaveColors.of(context).outline,
-            valueColor: AlwaysStoppedAnimation<Color>(
-              NoctwavePalette.accentForIntensity(
-                _level,
-                from: Theme.of(context).colorScheme.primary,
-              ),
-            ),
           ),
         ),
-        const SizedBox(height: 16),
+        const SizedBox(height: 12),
         Text(
-          'Noise Gate: ${_analyser.gateThresholdDb.round()} дБ',
-          style: TextStyle(color: NoctwaveColors.of(context).textSecondary),
+          _permissionDenied
+              ? 'Разреши доступ к микрофону в настройках телефона.'
+              : 'Звук обрабатывается на телефоне без записи и отправки в сеть.',
+          style: TextStyle(
+            color: _permissionDenied ? scheme.error : scheme.onSurfaceVariant,
+          ),
         ),
+        const SizedBox(height: 24),
+        Text('Порог шума · ${_analyser.gateThresholdDb.round()} дБ'),
         Slider(
           value: _analyser.gateThresholdDb,
           min: -80,
           max: -20,
+          semanticFormatterCallback: (v) => '${v.round()} дБ',
           onChanged: (v) => setState(() => _analyser.gateThresholdDb = v),
         ),
         SwitchListTile(
-          title: const Text('AGC (автонормализация)'),
-          subtitle: const Text('Подстройка под громкость окружения'),
+          contentPadding: EdgeInsets.zero,
+          title: const Text('Автоподстройка'),
+          subtitle: const Text('Учитывать громкость вокруг'),
           value: _analyser.agcEnabled,
           onChanged: (v) => setState(() => _analyser.agcEnabled = v),
-        ),
-        const SizedBox(height: 8),
-        Text(
-          'Аудио обрабатывается только в оперативной памяти: '
-          'без записи на диск и без отправки в сеть.',
-          style: TextStyle(
-            color: NoctwaveColors.of(context).textSecondary,
-            fontSize: 12,
-          ),
         ),
       ],
     );

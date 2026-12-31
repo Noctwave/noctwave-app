@@ -1,11 +1,10 @@
-import 'dart:async';
-
 import 'package:material_ui/material_ui.dart';
 
 import '../../core/engine/pattern_engine.dart';
 import '../../core/models/device_profile.dart';
 import '../../core/storage/local_store.dart';
-import '../../core/theme/noctwave_theme.dart';
+import '../../core/theme/noctwave_sheet.dart';
+import '../../core/theme/wave_art.dart';
 
 /// Режим «Ритмы» (ТЗ 4.3): библиотека локально сохранённых паттернов,
 /// воспроизведение с Loop и скоростью 0.5x–2.0x, переименование/удаление.
@@ -33,6 +32,7 @@ class _RhythmsModeState extends State<RhythmsMode> {
   String? _playingId;
   bool _loop = true;
   double _speed = 1.0;
+  static final _speeds = {0.5: '0,5×', 1.0: '1×', 1.5: '1,5×', 2.0: '2×'};
 
   @override
   void initState() {
@@ -74,34 +74,67 @@ class _RhythmsModeState extends State<RhythmsMode> {
     setState(() => _playingId = pattern.id);
   }
 
-  Future<void> _rename(RecordedPattern pattern) async {
-    final controller = TextEditingController(text: pattern.name);
-    final name = await showDialog<String>(
-      context: context,
-      builder: (dialogContext) => AlertDialog(
-        title: const Text('Переименовать ритм'),
-        content: TextField(controller: controller, autofocus: true),
-        actions: <Widget>[
-          TextButton(
-            onPressed: () => Navigator.pop(dialogContext),
-            child: const Text('Отмена'),
+  Future<void> _chooseSpeed() async {
+    final speed = await showNoctwaveSheet<double>(
+      context,
+      title: 'Скорость воспроизведения',
+      builder: (ctx) => Column(
+        mainAxisSize: MainAxisSize.min,
+        crossAxisAlignment: CrossAxisAlignment.stretch,
+        children: [
+          for (final option in _speeds.entries)
+            WaveAction(
+              icon: Icons.speed_rounded,
+              title: option.value,
+              highlight: option.key == _speed,
+              trailing: option.key == _speed
+                  ? const Icon(Icons.check_rounded, semanticLabel: 'Выбрано')
+                  : const SizedBox.shrink(),
+              onTap: () => Navigator.pop(ctx, option.key),
+            ),
+        ],
+      ),
+    );
+    if (mounted && speed != null) setState(() => _speed = speed);
+  }
+
+  Future<void> _showPatternMenu(RecordedPattern pattern) async {
+    final action = await showNoctwaveSheet<String>(
+      context,
+      title: pattern.name,
+      builder: (ctx) => Column(
+        mainAxisSize: MainAxisSize.min,
+        crossAxisAlignment: CrossAxisAlignment.stretch,
+        children: [
+          WaveAction(
+            icon: Icons.drive_file_rename_outline_rounded,
+            title: 'Переименовать',
+            onTap: () => Navigator.pop(ctx, 'rename'),
           ),
-          FilledButton(
-            onPressed: () =>
-                Navigator.pop(dialogContext, controller.text.trim()),
-            child: const Text('Сохранить'),
+          WaveAction(
+            icon: Icons.delete_outline_rounded,
+            title: 'Удалить',
+            destructive: true,
+            onTap: () => Navigator.pop(ctx, 'delete'),
           ),
         ],
       ),
     );
-    if (name == null || name.isEmpty) return;
+    if (!mounted || action == null) return;
+    if (action == 'delete') return _delete(pattern);
+    final name = await showNameSheet(
+      context,
+      title: 'Переименовать ритм',
+      initialValue: pattern.name,
+    );
+    if (!mounted || name == null || name.isEmpty) return;
     final all = widget.store.loadPatterns();
     final idx = all.indexWhere((p) => p.id == pattern.id);
     if (idx < 0) return;
     final json = all[idx].toJson()..['name'] = name;
     all[idx] = RecordedPattern.fromJson(json);
     await widget.store.savePatterns(all);
-    _reload();
+    if (mounted) _reload();
   }
 
   Future<void> _delete(RecordedPattern pattern) async {
@@ -113,30 +146,42 @@ class _RhythmsModeState extends State<RhythmsMode> {
         .where((p) => p.id != pattern.id)
         .toList();
     await widget.store.savePatterns(all);
-    _reload();
+    if (mounted) _reload();
   }
 
   @override
   Widget build(BuildContext context) {
+    final theme = Theme.of(context);
+    final scheme = theme.colorScheme;
     if (_patterns.isEmpty) {
       return Center(
-        child: Padding(
-          padding: const EdgeInsets.all(32),
+        child: SingleChildScrollView(
+          padding: const EdgeInsets.symmetric(vertical: 20),
           child: Column(
-            mainAxisAlignment: MainAxisAlignment.center,
-            children: <Widget>[
-              Icon(
-                Icons.music_note_outlined,
-                size: 48,
-                color: NoctwaveColors.of(context).textSecondary,
+            children: [
+              SizedBox(
+                height: 110,
+                child: Stack(
+                  alignment: Alignment.center,
+                  children: [
+                    Positioned.fill(child: WaveArt(color: scheme.primary)),
+                    CircleAvatar(
+                      radius: 32,
+                      backgroundColor: scheme.primaryContainer,
+                      foregroundColor: scheme.onPrimaryContainer,
+                      child: const Icon(Icons.graphic_eq_rounded, size: 32),
+                    ),
+                  ],
+                ),
               ),
-              const SizedBox(height: 12),
-              Text(
-                'Ритмов пока нет.\nНажмите REC в доке, чтобы записать сессию,\n'
-                'или сохраните жест в «Ритмы».',
-                textAlign: TextAlign.center,
-                style: TextStyle(
-                  color: NoctwaveColors.of(context).textSecondary,
+              const SizedBox(height: 14),
+              Text('Твои ритмы', style: theme.textTheme.titleLarge),
+              Padding(
+                padding: const EdgeInsets.fromLTRB(28, 8, 28, 0),
+                child: Text(
+                  'Нажми REC и поиграй с пультом. Нажми ещё раз, чтобы сохранить ритм. Сюда же можно добавить жест.',
+                  textAlign: TextAlign.center,
+                  style: TextStyle(color: scheme.onSurfaceVariant),
                 ),
               ),
             ],
@@ -145,26 +190,28 @@ class _RhythmsModeState extends State<RhythmsMode> {
       );
     }
     return Column(
+      crossAxisAlignment: CrossAxisAlignment.stretch,
       children: <Widget>[
         Padding(
           padding: const EdgeInsets.fromLTRB(16, 8, 16, 0),
-          child: Row(
+          child: Wrap(
+            alignment: WrapAlignment.spaceBetween,
+            crossAxisAlignment: WrapCrossAlignment.center,
             children: <Widget>[
               FilterChip(
-                label: const Text('Loop'),
+                avatar: const Icon(Icons.repeat_rounded, size: 18),
+                showCheckmark: false,
+                label: const Text('Повтор'),
                 selected: _loop,
                 onSelected: (v) => setState(() => _loop = v),
               ),
-              const Spacer(),
-              DropdownButton<double>(
-                value: _speed,
-                items: const <DropdownMenuItem<double>>[
-                  DropdownMenuItem(value: 0.5, child: Text('0.5x')),
-                  DropdownMenuItem(value: 1.0, child: Text('1.0x')),
-                  DropdownMenuItem(value: 1.5, child: Text('1.5x')),
-                  DropdownMenuItem(value: 2.0, child: Text('2.0x')),
-                ],
-                onChanged: (v) => setState(() => _speed = v ?? 1.0),
+              TextButton.icon(
+                onPressed: _chooseSpeed,
+                icon: const Icon(
+                  Icons.speed_rounded,
+                  semanticLabel: 'Скорость',
+                ),
+                label: Text(_speeds[_speed]!),
               ),
             ],
           ),
@@ -178,36 +225,35 @@ class _RhythmsModeState extends State<RhythmsMode> {
               final p = _patterns[i];
               final playing = _playingId == p.id;
               return Card(
+                margin: EdgeInsets.zero,
+                color: playing ? scheme.primaryContainer : scheme.surface,
                 child: ListTile(
-                  leading: Icon(
-                    playing ? Icons.pause_circle : Icons.play_circle_outline,
-                    color: playing
-                        ? NoctwavePalette.accentHigh
-                        : Theme.of(context).colorScheme.primary,
-                    size: 36,
+                  contentPadding: const EdgeInsets.only(left: 14, right: 4),
+                  leading: CircleAvatar(
+                    backgroundColor: playing
+                        ? scheme.primary
+                        : scheme.primaryContainer,
+                    foregroundColor: playing
+                        ? scheme.onPrimary
+                        : scheme.onPrimaryContainer,
+                    child: Icon(
+                      playing ? Icons.stop_rounded : Icons.play_arrow_rounded,
+                      semanticLabel: playing ? 'Остановить' : 'Воспроизвести',
+                    ),
                   ),
-                  title: Text(p.name),
+                  title: Text(
+                    p.name,
+                    maxLines: 2,
+                    overflow: TextOverflow.ellipsis,
+                  ),
                   subtitle: Text(
-                    '${p.events.length} событий · '
-                    '${(p.durationMs / 1000).toStringAsFixed(1)} с',
+                    '${(p.durationMs / 1000).toStringAsFixed(1)} с · команд ${p.events.length}',
                   ),
                   onTap: () => _togglePlay(p),
-                  trailing: PopupMenuButton<String>(
-                    onSelected: (action) {
-                      switch (action) {
-                        case 'rename':
-                          unawaited(_rename(p));
-                        case 'delete':
-                          unawaited(_delete(p));
-                      }
-                    },
-                    itemBuilder: (context) => const <PopupMenuEntry<String>>[
-                      PopupMenuItem(
-                        value: 'rename',
-                        child: Text('Переименовать'),
-                      ),
-                      PopupMenuItem(value: 'delete', child: Text('Удалить')),
-                    ],
+                  trailing: IconButton(
+                    tooltip: 'Меню ритма',
+                    icon: const Icon(Icons.more_horiz_rounded),
+                    onPressed: () => _showPatternMenu(p),
                   ),
                 ),
               );

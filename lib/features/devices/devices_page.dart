@@ -1,19 +1,16 @@
-import 'dart:async';
-
 import 'package:material_ui/material_ui.dart';
 
 import '../../core/models/device_profile.dart';
 import '../../core/network/zlmicro_api.dart';
 import '../../core/storage/local_store.dart';
-import '../../core/theme/noctwave_theme.dart';
+import '../../core/theme/noctwave_sheet.dart';
+import '../../core/theme/wave_art.dart';
+import '../control/control_modes.dart';
 import '../control/control_page.dart';
-import 'add_device_page.dart';
 import 'code_qr_dialog.dart';
 import 'device_avatar.dart';
+import 'device_menu.dart';
 
-/// Вкладка «Устройства» (ТЗ 3.2.1): сетка сохранённых профилей,
-/// Empty State, добавление через [AddDevicePage], долгое нажатие —
-/// меню карточки (переименовать, дублировать, удалить).
 class DevicesPage extends StatefulWidget {
   const DevicesPage({super.key, required this.store});
 
@@ -25,6 +22,7 @@ class DevicesPage extends StatefulWidget {
 
 class _DevicesPageState extends State<DevicesPage> {
   List<DeviceProfile> _devices = <DeviceProfile>[];
+  bool _allModes = false;
 
   @override
   void initState() {
@@ -33,94 +31,52 @@ class _DevicesPageState extends State<DevicesPage> {
   }
 
   void _reload() {
-    setState(() => _devices = widget.store.loadDevices());
+    if (mounted) setState(() => _devices = widget.store.loadDevices());
   }
 
-  /// Меню выбора способа добавления: Код/QR (маленькое окно) или
-  /// «Другие варианты» (оффлайн-база + ручной профиль).
   Future<void> _showAddMenu() async {
-    final choice = await showModalBottomSheet<String>(
-      context: context,
-      backgroundColor: NoctwaveColors.of(context).surface,
-      shape: const RoundedRectangleBorder(
-        borderRadius: BorderRadius.vertical(top: Radius.circular(20)),
-      ),
-      builder: (sheetContext) => SafeArea(
-        child: Column(
-          mainAxisSize: MainAxisSize.min,
-          children: <Widget>[
-            const SizedBox(height: 12),
-            ListTile(
-              leading: Icon(
-                Icons.qr_code_scanner,
-                color: Theme.of(context).colorScheme.primary,
-              ),
-              title: const Text('Код / QR'),
-              subtitle: const Text('Найти модель по коду с коробки'),
-              onTap: () => Navigator.pop(sheetContext, 'code'),
-            ),
-            ListTile(
-              leading: Icon(
-                Icons.more_horiz,
-                color: Theme.of(context).colorScheme.primary,
-              ),
-              title: const Text('Другие варианты'),
-              subtitle: const Text('Оффлайн-база и ручной профиль'),
-              onTap: () => Navigator.pop(sheetContext, 'other'),
-            ),
-            const SizedBox(height: 12),
-          ],
-        ),
-      ),
-    );
+    final added = await showAddDeviceSheet(context, widget.store);
     if (!mounted) return;
-    if (choice == 'code') {
-      await showCodeQrDialog(context, widget.store);
-      _reload();
-    } else if (choice == 'other') {
-      await _openAddPage();
-    }
-  }
-
-  Future<void> _openAddPage() async {
-    await Navigator.of(context).push<DeviceProfile>(
-      MaterialPageRoute<DeviceProfile>(
-        builder: (_) => AddDevicePage(store: widget.store),
-      ),
-    );
     _reload();
+    if (added == null) return;
+    ScaffoldMessenger.of(context)
+      ..hideCurrentSnackBar()
+      ..showSnackBar(
+        SnackBar(
+          content: Row(
+            children: [
+              const Icon(Icons.check_circle_rounded, color: Color(0xFF92E2C3)),
+              const SizedBox(width: 10),
+              Expanded(
+                child: Text(
+                  'Добавлено · ${added.name}',
+                  maxLines: 2,
+                  overflow: TextOverflow.ellipsis,
+                ),
+              ),
+            ],
+          ),
+        ),
+      );
   }
 
-  Future<void> _openDevice(DeviceProfile device) async {
+  Future<void> _openDevice(DeviceProfile device, [String? mode]) async {
     await Navigator.of(context).push(
       MaterialPageRoute<void>(
-        builder: (_) => ControlPage(device: device, store: widget.store),
+        builder: (_) =>
+            ControlPage(device: device, store: widget.store, initialMode: mode),
       ),
     );
     if (mounted) _reload();
   }
 
   Future<void> _rename(DeviceProfile device) async {
-    final controller = TextEditingController(text: device.name);
-    final name = await showDialog<String>(
-      context: context,
-      builder: (dialogContext) => AlertDialog(
-        title: const Text('Переименовать'),
-        content: TextField(controller: controller, autofocus: true),
-        actions: <Widget>[
-          TextButton(
-            onPressed: () => Navigator.pop(dialogContext),
-            child: const Text('Отмена'),
-          ),
-          FilledButton(
-            onPressed: () =>
-                Navigator.pop(dialogContext, controller.text.trim()),
-            child: const Text('Сохранить'),
-          ),
-        ],
-      ),
+    final name = await showNameSheet(
+      context,
+      title: 'Переименовать',
+      initialValue: device.name,
     );
-    if (name == null || name.isEmpty) return;
+    if (!mounted || name == null) return;
     final json = device.toJson()..['name'] = name;
     final devices = widget.store.loadDevices();
     final idx = devices.indexWhere((d) => d.id == device.id);
@@ -141,30 +97,7 @@ class _DevicesPageState extends State<DevicesPage> {
   }
 
   Future<void> _delete(DeviceProfile device) async {
-    final confirmed = await showDialog<bool>(
-      context: context,
-      builder: (dialogContext) => AlertDialog(
-        title: Text('Удалить «${device.name}»?'),
-        content: const Text(
-          'Профиль и записанные ритмы устройства '
-          'будут удалены локально.',
-        ),
-        actions: <Widget>[
-          TextButton(
-            onPressed: () => Navigator.pop(dialogContext, false),
-            child: const Text('Отмена'),
-          ),
-          FilledButton(
-            style: FilledButton.styleFrom(
-              backgroundColor: NoctwavePalette.stop,
-            ),
-            onPressed: () => Navigator.pop(dialogContext, true),
-            child: const Text('Удалить'),
-          ),
-        ],
-      ),
-    );
-    if (confirmed != true) return;
+    if (!await confirmDeviceDeletion(context, device.name) || !mounted) return;
     final devices = widget.store
         .loadDevices()
         .where((d) => d.id != device.id)
@@ -173,226 +106,336 @@ class _DevicesPageState extends State<DevicesPage> {
     _reload();
   }
 
-  void _showCardMenu(DeviceProfile device) {
-    showModalBottomSheet<void>(
-      context: context,
-      backgroundColor: NoctwaveColors.of(context).surface,
-      shape: const RoundedRectangleBorder(
-        borderRadius: BorderRadius.vertical(top: Radius.circular(20)),
-      ),
-      builder: (sheetContext) => SafeArea(
-        child: Column(
-          mainAxisSize: MainAxisSize.min,
-          children: <Widget>[
-            const SizedBox(height: 12),
-            ListTile(
-              leading: const Icon(Icons.drive_file_rename_outline),
-              title: const Text('Переименовать'),
-              onTap: () {
-                Navigator.pop(sheetContext);
-                unawaited(_rename(device));
-              },
-            ),
-            ListTile(
-              leading: const Icon(Icons.copy_outlined),
-              title: const Text('Дублировать'),
-              onTap: () {
-                Navigator.pop(sheetContext);
-                unawaited(_duplicate(device));
-              },
-            ),
-            ListTile(
-              leading: const Icon(
-                Icons.delete_outline,
-                color: NoctwavePalette.stop,
-              ),
-              title: const Text('Удалить'),
-              onTap: () {
-                Navigator.pop(sheetContext);
-                unawaited(_delete(device));
-              },
-            ),
-            const SizedBox(height: 12),
-          ],
-        ),
-      ),
-    );
-  }
+  Future<void> _showCardMenu(DeviceProfile device) => showDeviceMenu(
+    context,
+    name: device.name,
+    rename: () => _rename(device),
+    duplicate: () => _duplicate(device),
+    delete: () => _delete(device),
+  );
 
   @override
   Widget build(BuildContext context) {
+    final theme = Theme.of(context);
     return Scaffold(
       appBar: AppBar(
-        title: const Text('Устройства'),
-        actions: <Widget>[
-          // Верхний плюсик с цветной круглой подложкой.
-          Padding(
-            padding: const EdgeInsets.only(right: 12),
-            child: GestureDetector(
-              onTap: () => unawaited(_showAddMenu()),
-              child: Container(
-                width: 36,
-                height: 36,
-                decoration: BoxDecoration(
-                  shape: BoxShape.circle,
-                  color: Theme.of(context).colorScheme.primary,
+        toolbarHeight: 76,
+        title: Text('Устройства', style: theme.textTheme.headlineMedium),
+        actions: [
+          if (_devices.isNotEmpty)
+            Padding(
+              padding: const EdgeInsets.only(right: 16),
+              child: IconButton.filled(
+                tooltip: 'Добавить устройство',
+                onPressed: _showAddMenu,
+                style: IconButton.styleFrom(
+                  backgroundColor: theme.colorScheme.onPrimaryContainer,
+                  foregroundColor: theme.colorScheme.surface,
                 ),
-                child: const Icon(Icons.add, color: Colors.white, size: 22),
+                icon: const Icon(Icons.add_rounded),
               ),
             ),
-          ),
         ],
       ),
-      body: _devices.isEmpty ? _buildEmptyState() : _buildGrid(),
+      body: switch (_devices.length) {
+        0 => _buildEmptyState(),
+        1 => _singleDevice(_devices.single),
+        _ => GridView.builder(
+          padding: const EdgeInsets.fromLTRB(16, 8, 16, 24),
+          gridDelegate: SliverGridDelegateWithFixedCrossAxisCount(
+            crossAxisCount: (MediaQuery.sizeOf(context).width / 190)
+                .round()
+                .clamp(2, 6),
+            mainAxisSpacing: 12,
+            crossAxisSpacing: 12,
+          ),
+          itemCount: _devices.length,
+          itemBuilder: (_, i) => _card(_devices[i], large: false),
+        ),
+      },
     );
   }
 
   Widget _buildEmptyState() {
+    final theme = Theme.of(context);
     return Center(
-      child: Padding(
-        padding: const EdgeInsets.all(32),
-        child: Column(
-          mainAxisAlignment: MainAxisAlignment.center,
-          children: <Widget>[
-            Container(
-              width: 136,
-              height: 136,
-              decoration: BoxDecoration(
-                shape: BoxShape.circle,
-                gradient: RadialGradient(
-                  colors: [
-                    Theme.of(context).colorScheme.primary
-                        .withValues(alpha: .25),
-                    Theme.of(context).colorScheme.primary
-                        .withValues(alpha: .03),
-                  ],
+      child: SingleChildScrollView(
+        child: ConstrainedBox(
+          constraints: const BoxConstraints(maxWidth: 450),
+          child: Column(
+            children: [
+              SizedBox(
+                height: 200,
+                width: double.infinity,
+                child: WaveArt(color: theme.colorScheme.primary, heart: true),
+              ),
+              const SizedBox(height: 24),
+              Text(
+                'Поймай свой ритм',
+                textAlign: TextAlign.center,
+                style: theme.textTheme.headlineSmall,
+              ),
+              Padding(
+                padding: const EdgeInsets.fromLTRB(32, 10, 32, 26),
+                child: Text(
+                  'Отсканируй QR-код, введи номер с коробки или выбери модель из списка.',
+                  textAlign: TextAlign.center,
+                  style: TextStyle(
+                    color: theme.colorScheme.onSurfaceVariant,
+                    height: 1.45,
+                  ),
                 ),
               ),
-              child: Icon(
-                Icons.bluetooth_searching_rounded,
-                size: 60,
-                color: Theme.of(context).colorScheme.primary,
+              FilledButton.icon(
+                onPressed: _showAddMenu,
+                icon: const Icon(Icons.add_rounded),
+                label: const Text('Добавить устройство'),
               ),
+              const SizedBox(height: 24),
+            ],
+          ),
+        ),
+      ),
+    );
+  }
+
+  Widget _singleDevice(DeviceProfile device) {
+    final theme = Theme.of(context);
+    final modes = visibleModes(
+      orderedModes(device, widget.store.loadSettings().kegelModule),
+      device.hiddenModes.toSet(),
+    );
+    return Align(
+      alignment: Alignment.topCenter,
+      child: ConstrainedBox(
+        constraints: const BoxConstraints(maxWidth: 486),
+        child: ListView(
+          padding: const EdgeInsets.fromLTRB(20, 6, 20, 20),
+          children: [
+            AspectRatio(
+              aspectRatio: 1,
+              child: _card(device, large: true, mode: modes.first),
             ),
-            const SizedBox(height: 16),
-            Text(
-              'Пока нет устройств',
-              style: Theme.of(context).textTheme.headlineSmall,
-            ),
-            const SizedBox(height: 8),
-            Text(
-              'Добавьте устройство по коду с коробки\nили выберите готовый профиль.',
-              textAlign: TextAlign.center,
-              style: TextStyle(color: NoctwaveColors.of(context).textSecondary),
-            ),
-            const SizedBox(height: 24),
-            FilledButton.icon(
-              onPressed: () => unawaited(_showAddMenu()),
-              icon: const Icon(Icons.add),
-              label: const Text('Добавить устройство'),
-            ),
+            if (modes.length > 1) ...[
+              const SizedBox(height: 14),
+              Row(
+                children: [
+                  Expanded(
+                    child: Text(
+                      'Быстрый доступ',
+                      style: theme.textTheme.titleLarge,
+                    ),
+                  ),
+                  if (modes.length > 5)
+                    TextButton(
+                      onPressed: () => setState(() => _allModes = !_allModes),
+                      child: Text(_allModes ? 'Свернуть' : 'Все'),
+                    ),
+                ],
+              ),
+              const SizedBox(height: 6),
+              LayoutBuilder(
+                builder: (context, box) {
+                  final narrow =
+                      MediaQuery.textScalerOf(context).scale(14) > 18 ||
+                      box.maxWidth < 270;
+                  return Wrap(
+                    spacing: 10,
+                    runSpacing: 10,
+                    children: [
+                      for (final (i, mode)
+                          in modes
+                              .skip(1)
+                              .take(_allModes ? modes.length : 4)
+                              .indexed)
+                        SizedBox(
+                          width: narrow
+                              ? box.maxWidth
+                              : (box.maxWidth - 10) / 2,
+                          child: Material(
+                            color: theme.colorScheme.surface,
+                            borderRadius: BorderRadius.circular(20),
+                            child: InkWell(
+                              borderRadius: BorderRadius.circular(20),
+                              onTap: () => _openDevice(device, mode),
+                              child: Padding(
+                                padding: EdgeInsets.symmetric(
+                                  horizontal: box.maxWidth < 300 ? 9 : 14,
+                                  vertical: 16,
+                                ),
+                                child: Row(
+                                  children: [
+                                    Icon(
+                                      modeIcons[mode],
+                                      size: 23,
+                                      color: i == 0 || i == 3
+                                          ? theme.colorScheme.tertiary
+                                          : theme
+                                                .colorScheme
+                                                .onPrimaryContainer,
+                                    ),
+                                    const SizedBox(width: 10),
+                                    Expanded(
+                                      child: Text(
+                                        mode,
+                                        style: const TextStyle(
+                                          fontWeight: FontWeight.w600,
+                                        ),
+                                      ),
+                                    ),
+                                  ],
+                                ),
+                              ),
+                            ),
+                          ),
+                        ),
+                    ],
+                  );
+                },
+              ),
+            ],
           ],
         ),
       ),
     );
   }
 
-  Widget _buildGrid() {
-    return GridView.builder(
-      padding: const EdgeInsets.all(16),
-      gridDelegate: const SliverGridDelegateWithFixedCrossAxisCount(
-        crossAxisCount: 2,
-        mainAxisSpacing: 12,
-        crossAxisSpacing: 12,
-        childAspectRatio: 1,
-      ),
-      itemCount: _devices.length,
-      itemBuilder: (context, i) {
-        final device = _devices[i];
-        final accent = Theme.of(context).colorScheme.primary;
-        return Card(
-          margin: EdgeInsets.zero,
-          clipBehavior: Clip.antiAlias,
-          child: Ink(
-            decoration: BoxDecoration(
-              gradient: LinearGradient(
-                begin: Alignment.topLeft,
-                end: Alignment.bottomRight,
-                colors: [
-                  accent.withValues(alpha: .14),
-                  accent.withValues(alpha: 0),
-                  NoctwavePalette.accentHigh.withValues(alpha: .06),
-                ],
+  Widget _card(DeviceProfile device, {required bool large, String? mode}) {
+    final theme = Theme.of(context);
+    final scheme = theme.colorScheme;
+    final bundled =
+        device.barcode == '4923' ||
+        (device.localImagePath ?? '').contains('20230608134458286.png');
+    final names = device.activeChannels.map((ch) => ch.name).join(' · ');
+    return Card(
+      margin: EdgeInsets.zero,
+      clipBehavior: Clip.antiAlias,
+      child: Ink(
+        decoration: BoxDecoration(
+          gradient: RadialGradient(
+            center: const Alignment(.1, -.28),
+            radius: .78,
+            colors: [scheme.primaryContainer, scheme.surface],
+          ),
+        ),
+        child: InkWell(
+          onTap: () => _openDevice(device),
+          onLongPress: () => _showCardMenu(device),
+          child: Stack(
+            children: [
+              Positioned.fill(
+                top: large ? 16 : 8,
+                bottom: large ? 48 : 36,
+                child: WaveArt(color: scheme.primary),
               ),
-            ),
-            child: InkWell(
-              onTap: () => _openDevice(device),
-              onLongPress: () => _showCardMenu(device),
-              child: Padding(
-                padding: const EdgeInsets.all(10),
-                child: Column(
-                  crossAxisAlignment: CrossAxisAlignment.start,
-                  children: <Widget>[
-                    Row(
-                      mainAxisAlignment: MainAxisAlignment.spaceBetween,
-                      children: <Widget>[
-                        if (device.barcode == '4923' ||
-                            (device.localImagePath ?? '').contains(
-                              '20230608134458286.png',
-                            ))
-                          Image.asset(
+              Positioned.fill(
+                top: large ? 6 : 0,
+                bottom: large ? 60 : 46,
+                child: Center(
+                  child: FractionallySizedBox(
+                    widthFactor: large ? .47 : .4,
+                    heightFactor: large ? .64 : .68,
+                    child: bundled
+                        ? Image.asset(
                             'assets/4923.png',
-                            width: 52,
-                            height: 52,
                             fit: BoxFit.contain,
+                            filterQuality: FilterQuality.high,
                           )
-                        else
-                          DeviceAvatar(
+                        : DeviceAvatar(
                             url:
                                 ZlmicroApi.productImageUrl(
                                   device.localImagePath,
                                 ) ??
                                 '',
                           ),
-                        // Большая зона тапа (44×44), без ripple-анимации.
-                        GestureDetector(
-                          behavior: HitTestBehavior.opaque,
-                          onTap: () => _showCardMenu(device),
-                          child: SizedBox(
-                            width: 44,
-                            height: 44,
-                            child: Center(
-                              child: Icon(
-                                Icons.more_vert,
-                                size: 22,
-                                color: NoctwaveColors.of(context).textSecondary,
-                              ),
-                            ),
+                  ),
+                ),
+              ),
+              if (mode != null)
+                Positioned(
+                  left: 18,
+                  top: 17,
+                  right: 68,
+                  child: Row(
+                    children: [
+                      Icon(
+                        modeIcons[mode],
+                        color: scheme.onPrimaryContainer,
+                        size: 18,
+                      ),
+                      const SizedBox(width: 6),
+                      Flexible(
+                        child: Text(
+                          mode,
+                          maxLines: 1,
+                          overflow: TextOverflow.ellipsis,
+                          style: TextStyle(
+                            color: scheme.onPrimaryContainer,
+                            fontWeight: FontWeight.w600,
                           ),
                         ),
-                      ],
+                      ),
+                    ],
+                  ),
+                ),
+              Positioned(
+                top: large ? 8 : 0,
+                right: large ? 8 : 0,
+                child: IconButton(
+                  tooltip: 'Меню устройства',
+                  onPressed: () => _showCardMenu(device),
+                  icon: const Icon(Icons.more_horiz_rounded),
+                ),
+              ),
+              Positioned(
+                bottom: large ? 20 : 10,
+                left: large ? 20 : 12,
+                right: large ? 20 : 12,
+                child: Row(
+                  children: [
+                    Expanded(
+                      child: Column(
+                        crossAxisAlignment: CrossAxisAlignment.start,
+                        children: [
+                          Text(
+                            device.name,
+                            maxLines: 1,
+                            overflow: TextOverflow.ellipsis,
+                            style: large
+                                ? theme.textTheme.headlineSmall
+                                : theme.textTheme.titleMedium,
+                          ),
+                          if (names.isNotEmpty)
+                            Text(
+                              names,
+                              maxLines: 1,
+                              overflow: TextOverflow.ellipsis,
+                              style: large
+                                  ? TextStyle(color: scheme.onSurfaceVariant)
+                                  : theme.textTheme.bodySmall,
+                            ),
+                        ],
+                      ),
                     ),
-                    const Spacer(),
-                    Text(
-                      device.name,
-                      maxLines: MediaQuery.sizeOf(context).width < 360 ? 1 : 2,
-                      overflow: TextOverflow.ellipsis,
-                      style: Theme.of(context).textTheme.titleMedium,
-                    ),
-                    const SizedBox(height: 6),
-                    Text(
-                      device.activeChannels.map((ch) => ch.name).join(' · '),
-                      maxLines: 1,
-                      overflow: TextOverflow.ellipsis,
-                      style: Theme.of(context).textTheme.bodySmall,
-                    ),
+                    if (large)
+                      Container(
+                        padding: const EdgeInsets.all(14),
+                        decoration: BoxDecoration(
+                          shape: BoxShape.circle,
+                          color: scheme.onPrimaryContainer,
+                        ),
+                        child: Icon(
+                          Icons.arrow_forward_rounded,
+                          color: scheme.surface,
+                        ),
+                      ),
                   ],
                 ),
               ),
-            ),
+            ],
           ),
-        );
-      },
+        ),
+      ),
     );
   }
 }

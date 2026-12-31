@@ -24,6 +24,11 @@ class ZlmicroApi {
   final http.Client _client;
 
   static const Duration timeout = Duration(seconds: 8);
+  static const _invalidProduct = ImportException(
+    'Не удалось проверить модель',
+    hint: 'Каталог прислал неверные данные. Повтори поиск или выбери устройство вручную.',
+    retryable: true,
+  );
 
   static Uri endpointFor(String barcode) =>
       Uri.http('lovespouse.zlmicro.com', '/index.php', <String, String>{
@@ -37,38 +42,36 @@ class ZlmicroApi {
   /// Запрашивает модель по коду и парсит ответ в профиль.
   Future<DeviceProfile> fetchDevice(String barcode) async {
     final code = barcode.trim();
-    if (code.isEmpty) {
-      throw const ImportException('Введите код с коробки устройства');
+    if (!RegExp(r'^[0-9]+$').hasMatch(code)) {
+      throw const ImportException(
+        'Проверь код',
+        hint: 'Введи только цифры с коробки устройства.',
+      );
     }
     http.Response response;
     try {
       response = await _client.get(endpointFor(code)).timeout(timeout);
     } catch (_) {
       throw const ImportException(
-        'Сервер недоступен. Выберите профиль из оффлайн-базы '
-        'или создайте устройство вручную.',
+        'Нет связи с каталогом',
+        hint: 'Проверь подключение к интернету или выбери устройство вручную.',
+        retryable: true,
       );
     }
     if (response.statusCode != 200) {
-      throw ImportException(
-        'Сервер вернул ошибку ${response.statusCode}. '
-        'Попробуйте оффлайн-базу пресетов.',
-      );
-    }
-    Map<String, dynamic> json;
-    try {
-      json =
-          jsonDecode(utf8.decode(response.bodyBytes)) as Map<String, dynamic>;
-    } catch (_) {
-      throw const ImportException('Не удалось разобрать ответ сервера');
-    }
-    final result = (json['response'] as Map<String, dynamic>?)?['result'];
-    if (result == false) {
       throw const ImportException(
-        'Устройство с таким кодом не найдено в базе. '
-        'Проверьте код или выберите профиль из оффлайн-базы.',
+        'Каталог недоступен',
+        hint: 'Повтори поиск чуть позже или выбери устройство вручную.',
+        retryable: true,
       );
     }
+    final Object? json;
+    try {
+      json = jsonDecode(utf8.decode(response.bodyBytes));
+    } on FormatException {
+      throw _invalidProduct;
+    }
+    if (json is! Map<String, dynamic>) throw _invalidProduct;
     return parseProductResponse(code, json);
   }
 
@@ -77,7 +80,24 @@ class ZlmicroApi {
     String barcode,
     Map<String, dynamic> json,
   ) {
-    final data = (json['data'] as Map<String, dynamic>?) ?? json;
+    if (json.containsKey('response')) {
+      final response = json['response'];
+      if (response is! Map || response['result'] is! bool) {
+        throw _invalidProduct;
+      }
+      if (response['result'] == false) {
+        throw const ImportException(
+          'Устройство не найдено',
+          hint: 'Сверь код с цифрами на коробке или выбери устройство вручную.',
+        );
+      }
+    }
+    final data = json.containsKey('data') ? json['data'] : json;
+    if (data is! Map<String, dynamic>) throw _invalidProduct;
+    if (data.containsKey('BarCode') &&
+        data['BarCode'].toString().trim() != barcode) {
+      throw _invalidProduct;
+    }
 
     final title = (data['Title'] ?? '').toString().trim();
     final deviceTitle = (data['DeviceTitle'] ?? '').toString().trim();
@@ -87,8 +107,12 @@ class ZlmicroApi {
 
     // BroadcastPrefix приходит как "77 62 4d 53 45" — это СЫРОЙ префикс.
     // Эфирный префикс и команды считаются через get_rf_payload (Fastcon).
-    final rawPrefix = (data['BroadcastPrefix'] ?? '').toString();
-    final rawClean = rawPrefix.replaceAll(RegExp('[^0-9a-fA-F]'), '');
+    final rawPrefix = data['BroadcastPrefix'];
+    if (rawPrefix is! String) throw _invalidProduct;
+    final rawClean = rawPrefix.replaceAll(RegExp(r'[\s:-]'), '');
+    if (!RegExp(r'^(?:[0-9a-fA-F]{10}|[0-9a-fA-F]{16})$').hasMatch(rawClean)) {
+      throw _invalidProduct;
+    }
     final rawBytes = <int>[
       for (var i = 0; i + 1 < rawClean.length; i += 2)
         int.parse(rawClean.substring(i, i + 2), radix: 16),
@@ -99,7 +123,7 @@ class ZlmicroApi {
     // Эфирный префикс из сырого (wbMSE → 6DB643CE97FE427C).
     final airPrefix = rawBytes.length == 5
         ? RfPayloadEncoder.airPrefixHex(rawBytes)
-        : (rawClean.length == 16 ? rawClean.toUpperCase() : '');
+        : rawClean.toUpperCase();
 
     // Каналы: для 5-байтового сырого префикса считаем на лету,
     // иначе подбираем проверенное семейство по эфирному префиксу.
@@ -114,7 +138,7 @@ class ZlmicroApi {
       barcode: barcode,
       name: name,
       localImagePath: pics,
-      broadcastPrefixHex: airPrefix.isEmpty ? '6DB643CE97FE427C' : airPrefix,
+      broadcastPrefixHex: airPrefix,
       // Company ID = 255 (0xFF) по декомпиляции 4.2.6, не 0xFFF0.
       manufacturerId: KnownDevices.companyId,
       channels: channels,
@@ -152,9 +176,11 @@ class ZlmicroApi {
 
 /// Ошибка импорта с сообщением для пользователя (ТЗ 6.1).
 class ImportException implements Exception {
-  const ImportException(this.message);
+  const ImportException(this.message, {this.hint = '', this.retryable = false});
 
   final String message;
+  final String hint;
+  final bool retryable;
 
   @override
   String toString() => message;
