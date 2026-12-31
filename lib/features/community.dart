@@ -528,7 +528,7 @@ class _CommunityPageState extends State<CommunityPage> {
                 onChanged: (v) => update(() => name = v.trim()),
               ),
               const Text(
-                'После проверки ритм появится в ленте. Другие смогут скачать копию. Данные устройства и личное название записи не отправляются.',
+                'Ритм сразу появится в ленте. Другие смогут скачать копию. Данные устройства и личное название записи не отправляются.',
               ),
               if (error != null)
                 Text(
@@ -538,7 +538,7 @@ class _CommunityPageState extends State<CommunityPage> {
               const SizedBox(height: 16),
               FilledButton.icon(
                 icon: const Icon(Icons.send_rounded),
-                label: Text(sending ? 'Отправка…' : 'Отправить на проверку'),
+                label: Text(sending ? 'Публикация…' : 'Опубликовать ритм'),
                 onPressed: sending || name.isEmpty
                     ? null
                     : () async {
@@ -556,9 +556,8 @@ class _CommunityPageState extends State<CommunityPage> {
                             'body': base64Encode(export.body),
                           });
                           if (ctx.mounted) Navigator.pop(ctx);
-                          message(
-                            'Ритм на проверке. Статус в разделе «Мои публикации».',
-                          );
+                          message('Ритм опубликован.');
+                          if (mounted) loadFeed();
                         } catch (e) {
                           if (ctx.mounted) {
                             update(() {

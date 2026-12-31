@@ -74,7 +74,7 @@ Future<void> manageCommunityAccount(
           WaveAction(
             icon: Icons.graphic_eq_rounded,
             title: 'Мои публикации',
-            subtitle: 'Статус проверки и снятие с публикации',
+            subtitle: 'Посмотреть ритмы или снять с публикации',
             onTap: () => Navigator.pop(ctx, 'mine'),
           ),
           WaveAction(

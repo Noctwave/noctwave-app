@@ -191,7 +191,7 @@ void main() {
       await t.pumpAndSettle();
       await t.enterText(find.byType(TextField), 'Волна');
       await t.pumpAndSettle();
-      await t.tap(find.text('Отправить на проверку'));
+      await t.tap(find.text('Опубликовать ритм'));
       await t.pumpAndSettle();
       expect(
         publication!.keys,

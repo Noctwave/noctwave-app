@@ -206,11 +206,7 @@ Deno.test("verified Telegram login → pseudonym → private account, no profile
     );
     const { id } = await call("publish", post, a);
     check(id && (await call("publish", post, a)).id === id);
-    check((await call("mine", {}, a)).items[0].status === "pending");
-    check((await call("vote", { id, value: 1 }, b)).error === "missing");
-    await db.exec(
-      "reset role; update community.rhythms set status='published',published_at=now(); set role service_role;",
-    );
+    check((await call("mine", {}, a)).items[0].status === "published");
     check((await call("vote", { id, value: 1 }, a)).error === "missing");
     check((await call("withdraw", { id }, b)).error === "missing");
     check((await call("vote", { id, value: 1 }, b)).likes === 1);
@@ -220,6 +216,7 @@ Deno.test("verified Telegram login → pseudonym → private account, no profile
     check((await call("vote", { id, value: 0 }, b)).dislikes === 0);
     check((await call("report", { id, reason: "spam" }, b)).ok);
     check((await call("report", { id, reason: "spam" }, b)).ok);
+    check((await call("mine", {}, a)).items[0].status === "published");
     check((await call("withdraw", { id }, a)).ok);
     check((await call("vote", { id, value: 1 }, b)).error === "missing");
     check((await call("logout", {}, b)).ok);
